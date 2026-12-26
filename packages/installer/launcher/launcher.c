@@ -474,7 +474,7 @@ static int change_folders(const Options *options) {
     }
     if (result == SWITCHED) return 0;
     const char *code = result == NOT_SWITCHED ? "NOT_SWITCHED" : "NOT_FINISHED";
-    write_log(options, code, name);
+    write_log(options, in_use && wcscmp(options->command, L"unused") == 0 ? "FILE_IN_USE" : code, name); /* it only looked: nothing is unfinished */
     write_report(options, in_use ? "FILE_IN_USE" : code, name);
     return result == NOT_SWITCHED ? KEPT_OLD : HALF_DONE;
 }

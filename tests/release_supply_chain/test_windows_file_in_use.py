@@ -15,11 +15,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import psutil
 import pytest
 
 from tests.install.test_delete_in_use import Holder, hold
 from tests.release_supply_chain import windows_program
-from tests.release_supply_chain.test_windows_setup_runs import Installation, _sound, answering, guard, made, pytestmark, setups
+from tests.release_supply_chain.test_windows_setup_runs import SYSTEM, Installation, _sound, answering, guard, made, pytestmark, setups
 
 __all__ = ["answering", "guard", "hold", "made", "pytestmark", "setups"]  # fixtures of the other module
 GENERIC_READ, READ, DELETE, OPEN_EXISTING = 0x80000000, 1, 4, 3
@@ -188,6 +189,48 @@ def test_an_exchange_that_can_neither_be_finished_nor_taken_back_is_not_called_u
     assert made.install("2.0.0") == 0 and made.versions() == {"2.0.0"}, made.reason(9)
 
 
+def _refuse_files_in_new_folders(one: Installation) -> None:
+    """Every setup can make its folder, and no file in it: as with a file name that this disk does not take, or a program that forbids it."""
+    everyone = "*S-1-1-0"
+    subprocess.run([str(SYSTEM / "icacls.exe"), str(one.program), "/deny", f"{everyone}:(CI)(IO)(WD)"], check=True, capture_output=True)
+
+
+def test_a_copy_that_fails_every_time_leaves_no_more_than_one_folder(made: Installation) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    _refuse_files_in_new_folders(made)
+    names = set()
+    for _ in range(3):
+        assert made.install("2.0.0") == 2 and made.versions() == {"1.0.0"}, made.reason(9)
+        names |= {path.name for path in made.program.glob("new-*")}
+    assert len(names) == 1 and _sound(made.program), names
+    subprocess.run([str(SYSTEM / "icacls.exe"), str(made.program), "/remove:d", "*S-1-1-0"], check=True, capture_output=True)
+    assert made.install("2.0.0") == 0 and not list(made.program.glob("new-*")), made.reason(9)
+
+
+NEEDED = r"(?:Needed|需要)[:：] ?(\d+) MB"
+
+
+def _install_with_free(one: Installation, monkeypatch: pytest.MonkeyPatch, megabytes: int) -> tuple[int, str]:
+    monkeypatch.setenv("PADOS_TEST_FREE_MB", str(megabytes))
+    before = len(one.reason(1000))
+    code = one.install("2.0.0")
+    monkeypatch.delenv("PADOS_TEST_FREE_MB")
+    return code, one.reason(1000)[before:]
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_disk_without_enough_space_is_named_before_anything_changes(made: Installation, monkeypatch: pytest.MonkeyPatch, before: bool) -> None:
+    if before:
+        assert made.install("1.0.0") == 0, made.reason()
+    there = sorted(made.program.rglob("*"))
+    code, said = _install_with_free(made, monkeypatch, 3)
+    needed = re.search(NEEDED, said)
+    assert code == 2 and needed and re.search(r"(?:Free|可用)[:：] ?3 MB", said) and re.search("nothing was changed|沒有做任何更改", said), said
+    assert sorted(made.program.rglob("*")) == there and made.program.exists() == made.registered() == before
+    assert _install_with_free(made, monkeypatch, int(needed[1]) - 1)[0] == 2
+    assert _install_with_free(made, monkeypatch, int(needed[1])) == (0, "") and made.versions() == {"2.0.0"}
+
+
 def _leftover_of_the_same_setup(one: Installation, version: str) -> Path:
     """The unfinished copy of a setup that was killed or refused. The next run of the same setup finds it."""
     stage = one.setups[version].parent / version / "stage"
@@ -217,6 +260,8 @@ def test_the_uninstaller_looks_at_every_file_before_it_removes_the_first(made: I
     began = time.monotonic()
     assert made.uninstall_as_windows_does() == 2 and time.monotonic() - began >= WAITED_BY_SETUP
     said = made.reason(9)
+    log = (made.program / "pados-start.log").read_text(encoding="utf-8", errors="replace")
+    assert "FILE_IN_USE" in log and "NOT_FINISHED" not in log, log
     assert name.replace("/", "\\") in said and re.search("Nothing of the program was removed|程式沒有移除任何部分", said), said
     assert made.versions() == {"1.0.0"} and _sound(made.program) and made.registered() and made.menu.is_dir()
     time.sleep(max(0.0, 46 - (time.monotonic() - began)))
@@ -228,6 +273,71 @@ def test_the_uninstaller_waits_longer_than_ten_seconds(made: Installation, hold:
     assert made.install("1.0.0") == 0, made.reason()
     hold(made.program / name, how, 16)
     assert made.uninstall_as_windows_does() == 0 and not made.program.exists() and not made.registered(), made.reason(9)
+
+
+def _taken_after_the_look(one: Installation, hold: Holder, names: tuple[str, ...], seconds: float) -> int:
+    """The uninstaller stands still from the end of its look until other programs have taken the files. The look lasts until then because
+    another file is in use."""
+    copy = one.log.parent / "Un.exe"
+    shutil.copyfile(one.program / "uninstall.exe", copy)
+    with _held(one.program / "pados.ico", 0):
+        running = psutil.Popen(f'"{copy}" /S _?={one.program}', env=one.environment())
+        ends, looks = time.monotonic() + 60, []
+        while not looks and time.monotonic() < ends:
+            with contextlib.suppress(psutil.Error):
+                looks = [child for child in running.children() if "unused" in child.cmdline()]
+        assert looks
+        running.suspend()
+    try:
+        looks[0].wait(60)
+        for name in names:
+            hold(one.program / name, "open", seconds)
+    finally:
+        running.resume()
+    return int(running.wait(120))
+
+
+@pytest.mark.parametrize("names", [("LICENSE", "node/version.txt"), ("LICENSE",), ("node/version.txt",)])
+def test_a_file_that_is_taken_after_the_look_is_waited_for(made: Installation, hold: Holder, names: tuple[str, ...]) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    assert _taken_after_the_look(made, hold, names, 6) == 0, made.reason(9)
+    assert not made.program.exists() and not made.registered()
+
+
+@pytest.fixture
+def filled(made: Installation, answering: dict[str, Path]) -> Installation:
+    """Installed, with data, and PADOS answers."""
+    made.setups = answering
+    assert made.install("4.0.0") == 0, made.reason()
+    (made.home / "config").mkdir(parents=True)
+    (made.home / "config" / "pados.env").touch()
+    return made
+
+
+@pytest.mark.parametrize(("name", "how"), [("node/version.txt", "open"), ("LICENSE", "open"), ("PADOS.exe", "image")])
+def test_a_program_file_in_use_keeps_the_data_too(filled: Installation, hold: Holder, name: str, how: str) -> None:
+    """Also the deletion of the data was asked for: refused is refused, and nothing at all is lost. PADOS cannot start meanwhile."""
+    words = {"STAND_IN": "delete all", "TEST_HOME": str(filled.home)}
+    codes: list[int] = []
+    hold(filled.program / name, how, 300)
+    uninstalling = threading.Thread(target=lambda: codes.append(filled.uninstall_as_windows_does("/DELETEDATA=yes", **words)))
+    uninstalling.start()
+    time.sleep(15)  # it has stopped PADOS, and waits for the file
+    start = _check(filled.program, "start")
+    assert uninstalling.is_alive() and start.returncode == 43, start.stdout.decode()
+    uninstalling.join()
+    said = filled.reason(9)
+    assert codes == [2] and (filled.home / "config" / "pados.env").is_file(), said
+    assert filled.versions() == {"4.0.0"} and _sound(filled.program) and filled.registered() and filled.menu.is_dir()
+    assert re.search("Nothing of the program was removed|程式沒有移除任何部分", said) and re.search("data is not affected|資料沒有受到影響", said), said
+
+
+def test_after_the_release_a_second_try_deletes_the_program_and_the_data(filled: Installation) -> None:
+    words = {"STAND_IN": "delete all", "TEST_HOME": str(filled.home)}
+    with _held(filled.program / "node" / "version.txt", READ):
+        assert filled.uninstall_as_windows_does("/DELETEDATA=yes", **words) == 2 and filled.home.is_dir(), filled.reason(9)
+    assert filled.uninstall_as_windows_does("/DELETEDATA=yes", **words) == 0, filled.reason(9)
+    assert not filled.home.exists() and not filled.program.exists() and not filled.registered()
 
 
 @pytest.mark.parametrize("how", ["data", "a scanner"])

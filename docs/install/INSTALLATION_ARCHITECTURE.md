@@ -384,7 +384,13 @@ folders are deleted, junctions in them are taken away (`launcher/links.c`). `set
 folders has `setup.switch` open in the same way, because it can outlive a killed setup (`launcher/locks.c`). If the
 program is damaged, the copy of `PADOS.exe` in the setup stops it (`launcher/halt.c`): it asks the server to end, ends the programs that
 run from the program folder or from the runtime in the data folder (not while an update, a backup or a restore is at work), and sends PostgreSQL the signal of `pg_ctl stop -m fast`. Then
-`guard.ps1` looks whether anything still runs there or with the data, and the setup goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Before the first file goes it looks at all of them (`launcher/free.c`; for the data `pados.install.in_use`): one that a program has open, or runs from, stops it after 30 seconds with nothing removed. Neither the setup nor
+`guard.ps1` looks whether anything still runs there or with the data, and the setup goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Before the first file goes it stops PADOS and then looks for a file that a program has open, or runs from: such a file stops it after 30 seconds with nothing removed. It looks at the program first
+(`launcher/free.c`), then `delete-data` looks at the data (`pados.install.in_use`), and only then the data is deleted, before the program. `setup.lock` is held all the time, so nothing of this program folder starts in between; `delete-data` stops PADOS once
+more itself, for one that another folder started with the same data. **Not looked at** are, of the program, `pados-start.log`, `install.txt`, `uninstall.exe`, the files `setup.*`, the shortcuts and what an earlier version left (`*.old`, `old-…`, `new-…`);
+of the data, what PADOS does not delete (models, files of the owner) and what a link or junction points to; and everywhere what this account may not open. When one of these cannot be deleted, or a file is taken after the look, the
+deletion of the program is tried for 30 seconds, and then the message names the file; the data may be gone then, and the message says so.
+
+Before its first change the setup compares the free space with what it needs: the files, the same once more for the file into which the setup program unpacks itself in `%TEMP%` (on the disk of `%TEMP%`, when that is another one), and 200 MB in reserve. Neither the setup nor
 the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
 
 **Passwords and keys** (`pados.enterprise.key_store`, [OS_KEY_STORE.md](../security/OS_KEY_STORE.md)). Windows Credential Manager, or the

@@ -42,6 +42,7 @@ POSTGRES = HERE / "build" / "postgres"
 FOLDERS = ("node", "cli", "package", "postgres")
 BUNDLED = ("postgresql", "pgvector", "vcruntime", "node", "nsis")
 RUNTIME = "@pados-ai/runtime-win32-x64"
+_DISK_BLOCK = 4096
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-[a-z]+\.(\d+))?")
 
@@ -215,6 +216,12 @@ def longest_home(version: str, inner: int) -> int:
     return file_list.WINDOWS_MAX_PATH - len(f"\\runtime\\{version}+{'0' * 12}.partial-{'0' * 7}\\") - inner
 
 
+def needed_megabytes(stage: Path) -> int:
+    """What the files take on a disk, which gives them whole blocks."""
+    blocks = sum(-(-path.stat().st_size // _DISK_BLOCK) for path in stage.rglob("*") if path.is_file())
+    return -(-blocks * _DISK_BLOCK // 2**20)
+
+
 def write_setup(stage: Path, target: Path, version: str, work: Path, *, fast: bool = False) -> None:
     maker = unpack_conda(fetch("nsis"), work / "nsis")
     programs = list(maker.rglob("makensis.exe"))
@@ -226,8 +233,10 @@ def write_setup(stage: Path, target: Path, version: str, work: Path, *, fast: bo
     build = sha256_file(stage / file_list.NAME)[:8]
     values = {"STAGE": stage, "OUT": target, "VERSION": version, "VERSION4": windows_version(version), "ICON": stage / "pados.ico",
               "TEXTS": HERE / "texts.nsh", "FILES": files, "STRAYS": HERE / "strays.nsh", "COMMON": HERE / "common.nsh", "REMOVAL": HERE / "removal.nsh",
+              "COPYING": HERE / "copying.nsh",
               "GUARD": HERE / "guard.ps1", "LAUNCHER": stage / "PADOS.exe",
-              "BUILD": build, "PROGRAM_MAX": file_list.longest_folder(stage) - len(f"\\new-{build}"), "HOME_MAX": home_limit(stage, version)}
+              "BUILD": build, "PROGRAM_MAX": file_list.longest_folder(stage) - len(f"\\new-{build}"), "HOME_MAX": home_limit(stage, version),
+              "NEEDED_MB": needed_megabytes(stage)}
     command = [str(program), "/NOCONFIG", "/V2", "/WX", "/INPUTCHARSET", "UTF8", *(["/DFAST"] if fast else []),
                *(f"/D{key}={value}" for key, value in values.items()),
                str(HERE / "pados.nsi")]

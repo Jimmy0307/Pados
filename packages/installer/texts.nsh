@@ -55,6 +55,8 @@ LangString TextNotStopped ${LANG_ENGLISH} "PADOS is still running, or is busy wi
 LangString TextNotStopped ${LANG_TRADCHINESE} "PADOS 仍在執行，或正忙著更新或備份，因此沒有停止。請等它完成並關閉後再試一次。"
 LangString TextNotCopied ${LANG_ENGLISH} "Not all files could be written (is the disk full, or does another program use them?). If you had a version before, it is still there. Run the setup again to finish."
 LangString TextNotCopied ${LANG_TRADCHINESE} "無法寫入所有檔案（磁碟是否已滿，或其他程式正在使用檔案？）。如果之前已安裝過，原來的版本仍然存在。請重新執行安裝程式以完成安裝。"
+LangString TextNoSpace ${LANG_ENGLISH} "There is not enough free space on the disk, so nothing was changed. If you had a version before, it is still there.$\r$\n$\r$\nNeeded: $SpaceNeeded MB$\r$\nFree: $SpaceFree MB$\r$\nFolder: $SpaceWhere$\r$\n$\r$\nMake more space, then run the setup again."
+LangString TextNoSpace ${LANG_TRADCHINESE} "磁碟的可用空間不足，因此沒有做任何更改。如果之前已安裝過，原來的版本仍然存在。$\r$\n$\r$\n需要：$SpaceNeeded MB$\r$\n可用：$SpaceFree MB$\r$\n資料夾：$SpaceWhere$\r$\n$\r$\n請先清出空間，再重新執行安裝程式。"
 LangString TextChecking ${LANG_ENGLISH} "Checking every file..."
 LangString TextChecking ${LANG_TRADCHINESE} "正在檢查所有檔案…"
 LangString TextBadCopy ${LANG_ENGLISH} "A file did not arrive as it should be, so nothing was changed. If you had a version before, it is still there.$\r$\n$\r$\nFile: $Damaged$\r$\n$\r$\nCheck the disk and the virus scanner, compare the SHA-256 of the setup program with the published one, then run it again. The unfinished copy is in the folder $NewName. You may delete it."

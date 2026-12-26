@@ -1,8 +1,8 @@
 ; SPDX-License-Identifier: AGPL-3.0-only
 ; The Windows setup program of PADOS: for one account, without administrator rights. build_installer.py runs makensis with
 ;   STAGE (folder with everything to install), OUT, VERSION, VERSION4 (a.b.c.d), ICON,
-;   TEXTS, COMMON, REMOVAL and STRAYS (parts of this script), FILES (macro EachFile: the files beside the four folders), GUARD (guard.ps1), LAUNCHER (PADOS.exe), BUILD (names this
-;   very content), PROGRAM_MAX and HOME_MAX (longest path of the program folder and of the data folder)
+;   TEXTS, COMMON, REMOVAL, COPYING and STRAYS (parts of this script), FILES (macro EachFile: the files beside the four folders), GUARD (guard.ps1), LAUNCHER (PADOS.exe), BUILD (names this
+;   very content), PROGRAM_MAX and HOME_MAX (longest path of the program folder and of the data folder), NEEDED_MB (space on the disk for STAGE)
 ;
 ; Silent use:  setup.exe /S [/APPID=name] [/HOME=folder] [/AUTOSTART=yes|no] [/D=folder]      (/D last, without quotes)
 ;              uninstall.exe /S [/DELETEDATA=yes]
@@ -129,6 +129,7 @@ UninstPage custom un.DataPage un.DataLeave
 
 !include "${COMMON}"
 !include "${REMOVAL}"
+!include "${COPYING}"
 
 Function .onGUIEnd  ; a person who cancels
   Call CloseHelper
@@ -548,34 +549,9 @@ Function LookAtUninstaller
   ${EndIf}
 FunctionEnd
 
-; Another program uses the folder that an earlier run of this setup left. It stays as it is and is named at the end, like all old folders.
-Function FreshName
-  System::Call 'kernel32::GetTickCount() i .R0'
-  ${Do}
-    IntFmt $NewName "new-%08x" $R0
-    ${IfNot} ${FileExists} "$INSTDIR\$NewName"
-      ${ExitDo}
-    ${EndIf}
-    IntOp $R0 $R0 + 1
-  ${Loop}
-FunctionEnd
-
-; A file that is open can be written, and then its folder cannot be moved. One that is only in the memory of a program is found by the copying.
-Function LookAtNew
-  ${IfNot} ${FileExists} "$INSTDIR\$NewName\*.*"
-    Return
-  ${EndIf}
-  ClearErrors
-  ExecWait '${LAUNCH} unused $NewName' $R9
-  ${If} ${Errors}
-  ${OrIf} $R9 != "0"
-    Call ReadReport
-    Call FreshName
-  ${EndIf}
-FunctionEnd
-
 Section "PADOS"
   Call CheckFolder
+  Call CheckSpace
   StrCpy $Made "no"
   ${IfNot} ${FileExists} "$INSTDIR\*.*"
     StrCpy $Made "yes"
@@ -607,6 +583,14 @@ Section "PADOS"
       ${ExitDo}
     ${EndIf}
     ${If} $R8 == "fresh"
+      ${If} $NewName != "new-${BUILD}"  ; this run made it, and no later run would use it again: without this every try left another half copy
+        ClearErrors
+        ExecWait '${LAUNCH} links $NewName' $R9  ; the deletion goes through a junction
+        ${IfNot} ${Errors}
+        ${AndIf} $R9 == "0"
+          RMDir /r "$INSTDIR\$NewName"
+        ${EndIf}
+      ${EndIf}
       !insertmacro Refuse "$(TextNotCopied)"
     ${EndIf}
     Call FreshName
@@ -712,27 +696,36 @@ Section "Uninstall"
   Call un.ReadDataState
   Call un.FindStart
   ClearErrors
-  ${If} $DeleteData = 1
-    Call un.NoteBefore
-    ExecWait '${LAUNCH} delete-data --yes --quiet' $R9
-  ${Else}
-    ExecWait '${LAUNCH} stop --quiet' $R9
-  ${EndIf}
+  ExecWait '${LAUNCH} stop --quiet' $R9
   ${If} ${Errors}
     StrCpy $R9 "missing"
   ${EndIf}
-  ${If} $DeleteData = 1
-    Call un.NoteDeletion
-  ${EndIf}
   Call un.ReadReport
-  Call un.CheckStopped
+  Call un.CheckRuns
   Call un.Undo  ; what a killed setup left lies under the usual names again
   Call un.RemoveLinks
   ${If} $R9 != "0"
     Call un.ReadFailure
     Call un.RefuseLeft
   ${EndIf}
-  Call un.LookForUsed
+  Call un.LookForUsed  ; before the data goes: a program file in use refuses while nothing at all is lost
+  ; setup.lock is held since the beginning: no PADOS of this folder starts between the two. delete-data itself stops PADOS once more, for one
+  ; that another folder started with the same data, and refuses when it cannot.
+  ${If} $DeleteData = 1
+    Call un.NoteBefore
+    ClearErrors
+    ExecWait '${LAUNCH} delete-data --yes --quiet' $R9
+    ${If} ${Errors}
+      StrCpy $R9 "missing"
+    ${EndIf}
+    Call un.NoteDeletion
+    Call un.ReadReport
+    Call un.CheckRuns
+  ${EndIf}
+  Call un.CheckData
+  ${If} $DeleteData = 1
+    Call un.LookForUsed  ; the deletion can have taken minutes
+  ${EndIf}
   ${For} $R8 1 ${TRIES}  ; a virus scanner can hold a file for a moment
   ; Only the folders and files that the setup makes; anything else in the folder stays.
   RMDir /r "$INSTDIR\node"

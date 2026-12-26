@@ -187,10 +187,32 @@ def _delete(one: Installation, how: str, *options: str) -> tuple[int, str]:
     return code, one.reason(1000)[before:]
 
 
+@contextlib.contextmanager
+def _held_after_the_look(one: Installation, name: str) -> Iterator[None]:
+    """From the moment when the deletion of the data has begun; the stand-in then takes five seconds for the rest."""
+    handles: list[BinaryIO] = []
+
+    def take() -> None:
+        ends = time.monotonic() + 120
+        while (one.home / "config" / "pados.env").exists() and time.monotonic() < ends:
+            time.sleep(0.02)
+        handles.append(_hold(one, name))
+
+    taking = threading.Thread(target=take)
+    taking.start()
+    try:
+        yield
+    finally:
+        taking.join()
+        for handle in handles:
+            handle.close()
+
+
 @pytest.mark.parametrize("name", ["node/version.txt", "LICENSE", "PADOS.exe", "pados-run.exe", *SINGLE])
 def test_after_the_data_was_deleted_nobody_says_that_it_is_there(filled: Installation, name: str) -> None:
-    with _hold(filled, name):
-        code, said = _delete(filled, "all", DELETE)
+    """Taken after the look that comes before the deletion: what is in use earlier keeps the data, too (test_windows_file_in_use.py)."""
+    with _held_after_the_look(filled, name):
+        code, said = _delete(filled, "slow", DELETE)
         assert code == 2 and not filled.home.exists() and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said
         code, said = _delete(filled, "all")  # without the choice this time
         assert code == 2 and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said

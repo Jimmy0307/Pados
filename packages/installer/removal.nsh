@@ -160,8 +160,8 @@ Function un.ListLeft
   ClearErrors
 FunctionEnd
 
-; What to do with the answer $R9 of the program: go on, go on and say that the data is kept ($Kept), or end here.
-Function un.CheckStopped
+; After "stop" and after "delete-data": ends here when PADOS did not stop, or something still runs.
+Function un.CheckRuns
   ${If} $R9 == "4"
   ${OrIf} $R9 == "9"  ; a file of the data is in use, and nothing was deleted
     Call un.RefuseStopped
@@ -179,6 +179,10 @@ Function un.CheckStopped
   ${If} $Answer == "yes"
     Call un.RefuseStopped
   ${EndIf}
+FunctionEnd
+
+; What to do with the answer $R9 of delete-data: go on, or go on and say that the data is kept ($Kept), or end here.
+Function un.CheckData
   Call un.HomeInR1
   ${If} $DataState == "part"
     Call un.CheckPart
@@ -257,7 +261,7 @@ Function un.RefuseLeft
   !insertmacro Refuse "$(TextLeft)"
 FunctionEnd
 
-; Before the first file goes: when another program uses one, nothing of the program is removed (launcher/free.c). What is taken after this
+; Before the first file goes, of the program or of the data: when another program uses one, nothing of the program is removed (launcher/free.c). What is taken after this
 ; look is tried again for as long.
 Function un.LookForUsed
   ClearErrors
