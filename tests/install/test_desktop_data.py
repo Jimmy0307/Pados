@@ -328,6 +328,24 @@ def test_data_that_another_installation_uses_is_not_deleted(program: Scripted, t
     assert desktop.cmd_delete_data(program, YES)["status"] == "DELETED" and not home.exists()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows drops a dot at the end of a name")
+@pytest.mark.parametrize("written", ["{0}\\more\\home.", "{0}\\more.\\home", "{0}/more/./home"])
+def test_a_data_folder_that_is_written_with_a_dot_is_the_same_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str) -> None:
+    use_memory(monkeypatch)
+    made, home = _made(tmp_path / "more" / "home"), Path(written.format(tmp_path))
+    (made / "data" / "workspace" / "p").mkdir(parents=True)
+    (made / "data" / "workspace" / "p" / "file.txt").write_text("x", encoding="ascii")
+    closed = made / "backups"
+    closed.mkdir()
+    subprocess.run(["icacls", str(closed), "/deny", "*S-1-1-0:(RD)"], capture_output=True, check=True)
+    try:
+        assert desktop_data.open_folders(home) == [home / "backups"]
+    finally:
+        subprocess.run(["icacls", str(closed), "/remove:d", "*S-1-1-0"], capture_output=True, check=True)
+    assert desktop_data.open_folders(home) == []
+    assert desktop_data.delete(home) == [] and not made.exists()
+
+
 @pytest.mark.skipif(sys.platform not in {"win32", "linux"}, reason="only the supported systems")
 def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pytest.MonkeyPatch) -> None:
     home = _made(program.home())

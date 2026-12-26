@@ -116,9 +116,23 @@ def _relocate(connection: Connection, places: list[dict[str, str]], files: Path)
     return changed
 
 
+def moved_folder(stored: str, before: str, now: Path) -> str | None:
+    """The new text of a path below a folder that was carried from ``before`` to ``now``; ``None`` for everything else."""
+    return moved(stored, [{"was": before, "store": ".", "folder": "."}], now)
+
+
+def rename_folder(settings: Settings, databases: dict[str, str], before: str, now: Path) -> int:
+    """The same for the databases in use, when their files were carried to another place together with them."""
+    return _relocate_each(settings, databases, [{"was": before, "store": ".", "folder": "."}], now)
+
+
 def relocate(settings: Settings, databases: dict[str, str], manifest: dict[str, Any], files: Path) -> int:
     """Name the restored files in the restored databases. All of one database, or nothing and the restore fails."""
     places = sorted(checked_places(manifest).values(), key=lambda place: len(place["was"]), reverse=True)  # the innermost first
+    return _relocate_each(settings, databases, places, files)
+
+
+def _relocate_each(settings: Settings, databases: dict[str, str], places: list[dict[str, str]], files: Path) -> int:
     changed = 0
     for lane, name in databases.items():
         if lane == "proof" or not places:

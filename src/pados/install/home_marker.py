@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,15 +20,28 @@ SCHEMA = "pados.home.v1"
 UNFINISHED = Path("state") / "setup-unfinished"  # until PADOS ran once (packages/cli/lib/commands/lifecycle.js)
 
 MODELS = "models"  # local models may lie here before PADOS is installed (default_model_root); they are never deleted
+_TRIES = 8
 
 
 class HomeNotEmpty(ValueError):
     code = "HOME_NOT_EMPTY"
 
 
+def _text(path: Path) -> str:
+    """Windows can refuse a file for a moment while another start of PADOS puts a new one in its place."""
+    for attempt in range(_TRIES):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == _TRIES - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+    raise AssertionError
+
+
 def read(home: Path) -> dict[str, Any] | None:
     try:
-        document = json.loads((home / MARKER).read_text(encoding="utf-8"))
+        document = json.loads(_text(home / MARKER))
     except (OSError, ValueError):
         return None
     return document if isinstance(document, dict) and document.get("schema") == SCHEMA else None

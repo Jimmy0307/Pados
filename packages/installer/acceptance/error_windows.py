@@ -30,6 +30,7 @@ _DIALOG = "#32770"
 _WINDOWS_EVERY, _LOG_EVERY, _PROGRAMS_EVERY = 0.2, 3.0, 0.4
 _HURRY = 3.0  # seconds after a new window of another program: the log is read each time, for it can be one of Windows about us
 _CLOSE, _CLOSE_SECONDS = 0x0010, 5.0  # WM_CLOSE
+_COMMAND, _YES = 0x0111, 6  # WM_COMMAND, IDYES: what a click on Yes sends
 _DRAWN = 1.0  # seconds; the event can be in the log before its window is on the screen
 
 
@@ -99,6 +100,7 @@ class ErrorWindowGuard:
         self._seen: dict[tuple[int, float], Started] = {}
         self._own_last: dict[int, tuple[str, float]] = {}  # programs of the installation: name, and when each was seen last
         self.awaited: dict[int, tuple[str, float]] = {}  # programs that the test started and whose end it saw: name, and when
+        self.question, self.answered = "", list[str]()  # words of a question of PADOS that the test expects, and the whole texts
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._watch, name="error-window-guard", daemon=True)
 
@@ -159,11 +161,21 @@ class ErrorWindowGuard:
             return
         family = self.own()
         for window, process, title in new:
-            if self.dialogs_too and process in family:
+            if process in family and self.question and self.question in _words_in(window):
+                self._say_yes(window)
+            elif self.dialogs_too and process in family:
                 self.found = f"A window appeared: {title!r} of {_name(process)}"
             elif process not in family:
                 self._known.add(window)  # of another program; an error window of Windows itself is in the log
                 self._hurry_until = time.monotonic() + _HURRY
+
+    def _say_yes(self, window: int) -> None:
+        """In the real window, as a person does. PADOS has no option that answers this question."""
+        self._known.add(window)
+        self.answered.append(_words_in(window))
+        user32 = ctypes.WinDLL("user32")
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.PostMessageW(window, _COMMAND, _YES, 0)
 
     def _look_at_log(self) -> None:
         found, seen = popups(self.started), tuple(self._seen.values())

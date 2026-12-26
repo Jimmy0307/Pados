@@ -415,6 +415,18 @@ def test_neither_setup_nor_uninstaller_interrupts_pados_at_work(one: Installatio
     assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"}, one.reason()
 
 
+def test_data_beside_a_portable_program_is_never_taken_or_deleted(one: Installation) -> None:
+    """``PADOS-Data`` belongs to the portable ZIP. The setup takes no folder with it, and an uninstaller leaves it where it is."""
+    kept = one.program / "PADOS-Data" / "config" / "pados.env"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("mine", encoding="ascii")
+    code = one.install("2.0.0")
+    assert (code == 0 or "PADOS-Data" in one.reason()) and kept.read_text(encoding="ascii") == "mine", one.reason()
+    assert one.uninstall_as_windows_does(DELETE) in {0, 3} and not one.registered(), one.reason()
+    assert kept.read_text(encoding="ascii") == "mine"
+    assert one.install("2.0.0") == 2 and "PADOS-Data" in one.reason() and kept.read_text(encoding="ascii") == "mine"
+
+
 @pytest.mark.parametrize("step", ["upgrade", "uninstall"])
 def test_the_files_behind_a_junction_stay(one: Installation, tmp_path: Path, step: str) -> None:
     person = tmp_path / "person"

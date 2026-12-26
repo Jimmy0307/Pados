@@ -326,6 +326,30 @@ three things: a start of PADOS, another command, the data. Without a readable `c
 database server is stopped only if it runs from the data folder of this PADOS. A runtime in use that is older than this order (STOP-ORDER in
 the register) ends the API first, as before.
 
+**Data beside the portable program** (`pados.install.moved_home`). `PADOS-Data` beside `PADOS.exe`, without an `install.txt`, is PADOS_HOME;
+the launcher, the CLI and the start programs decide it in the same way, and `PADOS_HOME` comes first. `pados-home.json` names the last place. When the database starts
+at another place, the stored paths in the databases (the list that a restore uses), `remote.json`, `activation.json` and `pados.env` get
+the new one, and the mark is written last; the begun move is noted first, so it can be repaired from any place. No digest and no trigger covers
+those columns: receipts name a path below its store, evidence the content. Records of what happened keep the old path. `data_place` refuses a network folder and a disk without access rights, and gives
+the folder the access list of PADOS: a copy has the one of its new place. Folders of another account are refused, not opened. The entries in
+the Credential Manager are bound to the place, so a new place gets a new control token and database password, and the start page says that
+other keys must be entered again. An installed PADOS never does any of this.
+
+*Whose data is it?* The first start at a place writes a random mark into `pados-home.json` and into the Credential Manager, bound to the place.
+When they do not fit, only the window of `PADOS.exe` can go on (`data_place`, `desktop_texts.ask_whose`): `--yes`, `--json`, `--quiet`, the
+sign-in entry, the CLI (which asks the runtime of the program folder first) and `python -m pados.install` refuse. After the yes `carried_data`
+moves everything into `before-<time>` at the top of the folder, which nothing reads, except what stands on its short lists: the stores of projects and
+documents, backups, models, the cluster of this major version, `settings.json` with plain values, two records of deletions, and a runtime that equals the
+package file by file, under the version of the package. `pados.env` is written again (`carried_settings`): each setting has one decision (kept with a form,
+folder of this home, written by PADOS, left out), a test demands one for every new setting, and an unknown one is left out. The mark, `current.json` and
+paths of the folder decide nothing; its earlier places are only text that is looked for in the databases. A new file that PADOS keeps in its home has to be added to these
+lists, or it is lost for the person at the next place. PADOS writes the configuration of the cluster and **does not check the database**: no check could be trusted, because the
+database itself answers the questions and runs its own code while it does (a look in single-user mode was tried and removed). A link below `data/workspace/<project>/`
+or `data/restored-<time>/projects/<project>/` is renamed itself into `before-<time>` and never followed; any other link is refused. The folder is walked with `\\?\` paths (`long_paths`), because Windows ends paths at
+259 characters by default, and `before-<time>` of an earlier take-over is not looked into. Two starts at the same moment do this one after the other, with a lock in the temporary folder of
+the account, because nothing is written into the data folder before the yes. For a damaged program `launcher/halt.c` cannot look at the mark:
+it writes nothing there, not even `api.stop`, and ends only programs of the program folder and of the data folder in use. The answer of the person is the only boundary; see PORTABLE-FOREIGN-DATA in the register.
+
 **The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
 ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.
 

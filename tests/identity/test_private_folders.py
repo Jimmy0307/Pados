@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import pytest
 
-from pados.identity import private_folders
+from pados.identity import long_paths, private_folders
 from pados.identity.private_folders import FolderOfAdministrators, closed_folders, make_private_folder
 
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "pados"
@@ -206,7 +206,7 @@ def test_a_folder_that_cannot_be_opened_is_named(tmp_path: Path, monkeypatch: py
     scandir = private_folders.os.scandir
 
     def refuse(path: Path) -> object:
-        if Path(path) == closed:
+        if str(path) in {str(closed), long_paths.deep(closed)}:
             raise PermissionError(13, "Permission denied")
         assert "runtime" not in str(path)
         return scandir(path)

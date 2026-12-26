@@ -57,7 +57,8 @@ full; for an encrypted one it can only say that the file looks complete, because
 
 **A readable backup is not protected against forgery.** Its checksums find damage. Somebody who can write to the folder can
 change a dump and the checksums with it, and a restore runs the SQL in the dump with the rights of your database account.
-Restore a readable backup only from a place that nobody else can write to. An encrypted backup cannot be changed without its key.
+Restore a readable backup only from a place that nobody else can write to. An encrypted backup cannot be changed without its key, but
+whoever made it chose its content: **restore only a backup that you made yourself.** One that somebody else prepared can run code in your PADOS.
 
 ## Restore, also on another computer
 

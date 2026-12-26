@@ -15,11 +15,12 @@ import re
 import secrets
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from pados.identity.fs_security import protected_sddl
+from pados.identity.long_paths import below, deep, given, is_link
 
 # What Python writes for mode 0o700. Only a folder with exactly this list, owned by the administrators, is repaired. When the owner is set
 # later, Windows switches the entry of the owner off (IO: only for what is made inside); the account has no right then either.
@@ -69,6 +70,11 @@ if sys.platform == "win32":
     _kernel32.LocalFree.restype = wintypes.LPVOID
     _kernel32.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(_Attributes)]
     _kernel32.CreateDirectoryW.restype = wintypes.BOOL
+    _WRITE_DAC, _SHARE_ALL, _EXISTING, _FOLDER_TOO, _THE_LINK_ITSELF = 0x40000, 7, 3, 0x02000000, 0x00200000
+    _kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                      wintypes.HANDLE]
+    _kernel32.CreateFileW.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
         wintypes.LPCWSTR, wintypes.DWORD, _pointer, wintypes.LPVOID]
     _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
@@ -105,7 +111,7 @@ if sys.platform == "win32":
     def access_list(path: Path) -> str:
         """Owner and access list as text (SDDL)."""
         descriptor, text = wintypes.LPVOID(), wintypes.LPVOID()
-        error = _advapi32.GetNamedSecurityInfoW(str(path), _FILE_OBJECT, _OWNER | _DACL, None, None, None, None,
+        error = _advapi32.GetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _OWNER | _DACL, None, None, None, None,
                                                 ctypes.byref(descriptor))
         if error:
             raise ctypes.WinError(error)
@@ -127,16 +133,77 @@ if sys.platform == "win32":
             if not _advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
                                                        ctypes.byref(defaulted)) or not dacl.value:
                 raise ctypes.WinError(ctypes.get_last_error())
-            error = _advapi32.SetNamedSecurityInfoW(str(path), _FILE_OBJECT, _DACL | _PROTECTED_DACL, None, None, dacl, None)
+            error = _advapi32.SetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _DACL | _PROTECTED_DACL, None, None, dacl, None)
         if error:
             raise ctypes.WinError(error)
+
+    def take_for_account(path: Path) -> None:
+        """A folder that was copied has the list of the place where it lies now, often with a right for every account. It gets ours, and
+        with it everything inside that inherits. ``PermissionError``: it belongs to another account."""
+        path = given(path)
+        if fs_security.windows_problem(path) is not None:
+            _give_to_account(path)
+            if (reason := fs_security.windows_problem(path)) is not None:
+                raise PermissionError(f"{path}: {reason}")
+
+    _UNPROTECTED_DACL = 0x20000000
+
+    class _EmptyList(ctypes.Structure):  # an ACL without entries: only what is inherited counts
+        _fields_ = [("AclRevision", ctypes.c_ubyte), ("Sbz1", ctypes.c_ubyte), ("AclSize", ctypes.c_ushort),
+                    ("AceCount", ctypes.c_ushort), ("Sbz2", ctypes.c_ushort)]
+
+    def _owner(path: Path) -> str:
+        found = re.match(r"O:(S-1-[0-9-]+|[A-Z]{2})", access_list(path))
+        return {"BA": "S-1-5-32-544", "SY": "S-1-5-18"}.get(found.group(1), found.group(1)) if found else ""
+
+    def _has_our_owner(path: Path) -> bool:
+        return _owner(path) in fs_security.acceptable_owners(fs_security.current_user_sid())
+
+    def may_be_ours(path: Path) -> bool:
+        """The owner of a file may always change its rights, so another account as owner is as good as another account with rights."""
+        try:
+            return _has_our_owner(given(path))
+        except OSError:  # not even that can be read
+            return False
+
+    def _has_own_rights(path: Path) -> bool:
+        return re.search(r"D:(?!AI)|\((?:A|D);(?![^;]*ID)", access_list(path)) is not None
+
+    def _may_change_rights(path: Path) -> bool:
+        handle = _kernel32.CreateFileW(deep(path), _WRITE_DAC, _SHARE_ALL, None, _EXISTING, _FOLDER_TOO | _THE_LINK_ITSELF, None)
+        if handle in (None, wintypes.HANDLE(-1).value):
+            return False
+        _kernel32.CloseHandle(handle)
+        return True
+
+    def is_foreign(path: Path) -> bool:
+        """Of another account, or with rights that only another account may change: ``inherit_below`` would fail there. ``PermissionError``:
+        another account, too. Another ``OSError`` says nothing about the owner."""
+        return not _has_our_owner(path) or (_has_own_rights(path) and not _may_change_rights(path))
+
+    def inherit_below(home: Path, skip: Callable[[Path], bool]) -> None:
+        """Rights that a file or folder inside has of its own are taken away: only those of ``home`` count. A link is left alone: what it
+        leads to is not part of this folder. ``skip``: folders not to look into."""
+        empty = _EmptyList(2, 0, ctypes.sizeof(_EmptyList), 0, 0)
+        for path in (Path(entry.path) for _, entry in below(home, skip) if not is_link(entry)):
+            if _has_own_rights(path):
+                error = _advapi32.SetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _DACL | _UNPROTECTED_DACL, None, None,
+                                                        ctypes.cast(ctypes.byref(empty), wintypes.LPVOID), None)
+                if error:
+                    raise ctypes.WinError(error)
+
+    def is_of_administrators(path: Path) -> bool:
+        try:
+            return _is_of_administrators(access_list(path))
+        except OSError:
+            return False
 
     def _settle(path: Path) -> None:
         """An existing folder: repaired when an elevated run made it, left alone otherwise, refused when it cannot be opened."""
         try:
             if _is_of_administrators(access_list(path)):
                 _give_to_account(path)
-            with os.scandir(path):
+            with os.scandir(deep(path)):
                 pass
         except PermissionError as error:
             raise FolderOfAdministrators(error.errno, FolderOfAdministrators.code, str(path)) from None
@@ -146,6 +213,21 @@ else:
 
     def _give_to_account(path: Path) -> None:
         return None
+
+    def take_for_account(path: Path) -> None:
+        return None
+
+    def may_be_ours(path: Path) -> bool:
+        return True
+
+    def is_foreign(path: Path) -> bool:
+        return False
+
+    def inherit_below(home: Path, skip: Callable[[Path], bool]) -> None:
+        return None
+
+    def is_of_administrators(path: Path) -> bool:
+        return False
 
     def _settle(path: Path) -> None:
         return None
@@ -160,14 +242,14 @@ def make_private_folder(path: Path, *, parents: bool = False, exist_ok: bool = F
     except FileExistsError:
         if not exist_ok or not path.is_dir():
             raise
-        _settle(path)
+        _settle(given(path))
 
 
 @contextmanager
 def private_temporary_folder(prefix: str, parent: Path) -> Iterator[Path]:
     """Like ``TemporaryDirectory``, for content that is moved out and stays: it keeps the list that it got here."""
     with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as name:
-        _give_to_account(Path(name))
+        _give_to_account(given(Path(name)))
         yield Path(name)
 
 
@@ -186,23 +268,24 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     if sys.platform != "win32":
         return []
     closed: list[Path] = []
-    waiting = [(home, 0)]
+    waiting = [(home, deep(given(home)), 0)]
     while waiting:
-        folder, depth = waiting.pop()
+        folder, place, depth = waiting.pop()
         try:
             if repair:
-                _settle(folder)
-            with os.scandir(folder) as entries:
-                inside = [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
+                _settle(Path(place))
+            with os.scandir(place) as entries:
+                inside = [(folder / entry.name, entry.path) for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
         except PermissionError:
             closed.append(folder)
             continue
         except OSError:  # it went away meanwhile, or it is no ordinary folder
             continue
         if depth < _DEPTH:
-            waiting += [(path, depth + 1) for path in inside if depth or path.name.casefold() not in _NOT_SEARCHED]
+            waiting += [(path, place, depth + 1) for path, place in inside if depth or path.name.casefold() not in _NOT_SEARCHED]
     return sorted(closed)
 
 
-__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "make_private_folder", "new_private_folder",
-           "private_temporary_folder"]
+__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "inherit_below", "is_foreign",
+           "is_of_administrators", "make_private_folder", "may_be_ours", "new_private_folder", "private_temporary_folder",
+           "take_for_account"]

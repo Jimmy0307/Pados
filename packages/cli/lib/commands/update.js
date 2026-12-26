@@ -7,6 +7,7 @@
 //    backup and the old runtime stays active.
 // The old runtime is kept for `pados update --rollback`; `--with-backup` also takes the databases back.
 
+const fs = require('node:fs');
 const { PadosError } = require('../errors');
 const { withDatabase } = require('../database');
 const { withLifecycle } = require('../lifecycle-lock');
@@ -190,6 +191,7 @@ async function confirmLoss(ctx, backup) {
 async function rollback(ctx, current) {
   if (!current.previous) throw new PadosError('NO_PREVIOUS_RUNTIME');
   const dir = versionDir(ctx.home, current.previous);
+  if (!fs.existsSync(dir)) throw new PadosError('NO_PREVIOUS_RUNTIME'); // the data was carried here without it
   const version = verifyInstalled(dir).package_version || current.previous;
   const runtime = runtimeAt(dir, version);
   let undone = null;

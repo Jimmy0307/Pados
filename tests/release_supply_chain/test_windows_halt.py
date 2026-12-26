@@ -319,3 +319,58 @@ def test_without_a_complete_record_nothing_starts_with_the_usual_data_folder(pro
     finally:
         server.kill()
         server.wait()
+
+
+def test_a_data_folder_that_a_person_named_comes_before_the_one_beside_the_program(program: Path, tmp_path: Path) -> None:
+    (program / "install.txt").unlink()
+    (program / "PADOS-Data").mkdir()
+    named = tmp_path / "named"
+    named.mkdir()
+    beside, other = _hanging(_server(program, program / "PADOS-Data")), _hanging(_server(program, named))
+    try:
+        (program / "cli" / "version.txt").write_text("changed", encoding="ascii")
+        assert made.run(program / "pados-run.exe", "stop", PADOS_HOME=str(named)).returncode == 40
+        assert beside.poll() is None and other.poll() is not None
+    finally:
+        for process in (beside, other):
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["beside", "usual"])
+def test_the_portable_version_stops_what_runs_from_its_own_data_folder(program: Path, tmp_path: Path, beside: bool) -> None:
+    (program / "install.txt").unlink()
+    usual = tmp_path / "local" / "PADOS"
+    usual.mkdir(parents=True)
+    if beside:
+        (program / "PADOS-Data").mkdir()
+    in_usual = _hanging(_server(program, usual))
+    in_own = _hanging(_server(program, program / "PADOS-Data")) if beside else None
+    try:
+        (program / "cli" / "version.txt").write_text("changed", encoding="ascii")
+        assert made.run(program / "pados-run.exe", "stop", LOCALAPPDATA=str(usual.parent)).returncode == 40
+        assert (in_usual.poll() is None) is beside, "that of another PADOS stays"
+        assert in_own is None or in_own.poll() is not None
+    finally:
+        for process in filter(None, (in_usual, in_own)):
+            process.kill()
+            process.wait()
+
+
+def test_nothing_is_written_into_a_data_folder_beside_the_program(program: Path) -> None:
+    """It can be the folder of somebody else, and its services.json can name any process of the family."""
+    (program / "install.txt").unlink()
+    home = program / "PADOS-Data"
+    server, seen = _hanging(_server(program, home)), []
+    (home / "state").mkdir()
+    (home / "state" / "services.json").write_text(json.dumps({"pid": server.pid, "instance_id": "1" * 36}), encoding="utf-8")
+    (program / "cli" / "version.txt").write_text("changed", encoding="ascii")
+    stopping = subprocess.Popen([str(program / "pados-run.exe"), "stop"], env=made.CLEAN, stderr=subprocess.DEVNULL)
+    try:
+        while stopping.poll() is None:
+            seen += [path.name for path in (home / "state").iterdir() if path.name != "services.json"]
+            time.sleep(0.02)
+        assert stopping.returncode == 40 and server.poll() is not None and seen == []
+    finally:
+        server.kill()
+        server.wait()

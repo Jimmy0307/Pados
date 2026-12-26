@@ -166,6 +166,7 @@ It closed the points above and named four smaller ones. All are changed, each wi
 
 | Commit | Result | Cause |
 |---|---|---|
+| 0b0a15a | failed at step 6 of its list | the update ended by itself before the moment at which the test wanted to kill it. When the step was repeated, PADOS said only "an unexpected internal error". The likely cause is that Windows refused a rename while another program held the file: the test for that was red, and after 28a46dc, which tries again, the step passed. The refusal itself was not recorded |
 | bbab76a | failed at step 12 | product: a process was still there after the limit (above) |
 | 8324c50 | failed at step 6 | test program: two threads shared the answers of `psutil` (above) |
 | 639fb3a | failed at step 1 | test program: it had the names of the newest migrations fixed. It now reads them from the package |
@@ -187,6 +188,7 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | c00412e, hosted Windows Server (build 26100), run 51702252642 | 26 of 26 passed | standard account without administrator rights; built there from the same commit; 1,436 s; evidence `fcdc2a8346ae65eb49ccfffbe62e5feb9bcedd8967e2774e9850a4da9e8e2957` |
 | c3f3931, complete run and three at once | 28 of 28 passed, all four | **not accepted**, see the next line |
 | c3f3931, Thai and Korean letters | **failed** at step 20 | [Defect 7](#defect-7-a-program-that-reads-the-new-copy). Who held the file is not known |
+| 7c48f64, complete run | failed at step 10 of 28 | product: `pados down` ended the server first and met the lock of work on the data only at the database, so a stop that had to be refused had already stopped PADOS. Fixed in 2f98b5c and 539007f: the locks are taken first |
 | 3cdf5a3, complete run | 28 of 28 passed | plain English folder; it built the older and the broken version itself; 2,813 s; evidence `0692c06045e4fe9fc56cd61f2a28e7316fe230c94fe3229229466bc7dd03ae07` |
 | 3cdf5a3, three at once, first | 28 of 28 passed | folder with blanks, data folder of 96 characters; 2,710 s; evidence `0801108c0c68bee650d1819b390cb53ea857a5eb4daa0a407a35912c968a0497` |
 | 3cdf5a3, three at once, second | 28 of 28 passed | folder with Chinese characters; 2,732 s; evidence `59e86c1adf32a2aab4f6af895fdbec52606481fa169a8d439d70522ec61fd5a5` |

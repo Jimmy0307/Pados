@@ -36,6 +36,7 @@ from typing import Any
 
 from pados.enterprise.key_store import DATABASE, InstallationSecrets
 from pados.identity.fs_security import create_private_file, make_private_directory
+from pados.install.config_edit import write_text
 from pados.install.envfile import OS_STORE_REF
 from pados.lifecycle.atomic_replace import replace_with_retry
 
@@ -444,6 +445,27 @@ class Cluster:
         if status != 0 or "ERROR:" in written or "FATAL:" in written:
             raise PostgresError("POSTGRES_PASSWORD_NOT_CHANGED")
         store.set(DATABASE, password)
+
+
+_KEPT_CHOICES = {"timezone", "log_timezone", "datestyle", "default_text_search_config", "lc_messages", "lc_monetary", "lc_numeric", "lc_time",
+                 "max_connections", "shared_buffers", "max_wal_size", "min_wal_size", "dynamic_shared_memory_type"}  # what initdb chooses
+_CHOICE = re.compile(r"\s*(\w+)\s*=\s*('[\w ,.+/-]{1,64}'|[\w.+-]{1,64})\s*(?:#.*)?")
+
+
+CONFIGURATION = ("postgresql.conf", "postgresql.auto.conf", "pg_hba.conf", "pg_ident.conf")
+
+
+def own_configuration(data: Path) -> None:
+    """For a cluster that was carried here: its configuration is written again. That can name programs and libraries for the server to run
+    (``archive_command``, ``shared_preload_libraries``, ``include``). Of the old text only plain values that initdb chose stay."""
+    try:
+        lines = (data / "postgresql.conf").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    chosen = {found.group(1): found.group(2) for line in lines if (found := _CHOICE.fullmatch(line)) and found.group(1) in _KEPT_CHOICES}
+    texts = ("".join(f"{name} = {value}\n" for name, value in chosen.items()) + _CONFIGURATION, "# Written by PADOS.\n", _HBA, "# Written by PADOS.\n")
+    for name, content in zip(CONFIGURATION, texts, strict=True):
+        write_text(data / name, content)
 
 
 def cluster(home: Path) -> Cluster:

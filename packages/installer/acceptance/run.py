@@ -45,7 +45,7 @@ import same_start  # noqa: E402
 import start_menu  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
-from processes import running  # noqa: E402
+from processes import names_below, running  # noqa: E402
 
 # Seconds for each kind of command; far more than it needs. At the limit its processes are ended and the run fails.
 LIMITS = {"setup": 1200, "open": 1800, "start": 1800, "command": 1800}
@@ -466,7 +466,57 @@ class Run:
         browser.create_project("Portable")
         self.desktop("delete-data", "--yes", program=program, PADOS_HOME=str(home))
         check(not home.exists() and processes_below(self.root) == [], "it leaves nothing behind")
-        return {"works": True}
+        return {"works": True, "carried": self._carried(program)}
+
+    def _carried(self, unpacked: Path) -> dict[str, Any]:
+        """With its data beside the program: used, stopped, copied to a place that every account can read, and used there. Both places
+        are beside the test folder, whose long name would leave no room: the data folder may have 97 characters."""
+        program = unpacked.rename(self.work / "p")
+        (program / "PADOS-Data").mkdir()
+        browser = Browser()
+        browser.pair(self.desktop("open", "--no-browser", "--yes", program=program, PADOS_HOME="")["address"])
+        browser.create_project("Carried")
+        self.desktop("stop", program=program, PADOS_HOME="")
+        disk = self.work / "另 d"
+        disk.mkdir()
+        self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(disk), "/grant", "*S-1-5-11:(OI)(CI)M"], 60)
+        there = Path(shutil.copytree(program, disk / "p"))
+        self.desktop("delete-data", "--yes", program=program, PADOS_HOME="")
+        check(not (program / "PADOS-Data").exists(), "the first one is gone, with its keys in Windows")
+        home = there / "PADOS-Data"
+        self._confirmed(there, home)
+        opened = self.desktop("open", "--no-browser", "--yes", program=there, PADOS_HOME="")
+        check(opened["new_place"] == {"keys": True, "left_out": ["pados device"]}, f"the person is told about keys and pairings: {opened['new_place']}")
+        rights = self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(home)], 60).stdout
+        check(rights.count(b"(OI)(CI)") == rights.count(b"(F)") == 3, f"only this account, SYSTEM and the administrators: {rights!r}")
+        browser.pair(opened["address"])
+        check(browser.projects() == ["Carried"], "the project is there")
+        browser.create_project("Made there")
+        named = (home / "config" / "pados.env").read_text(encoding="utf-8")
+        check(str(program) not in named and str(home / "data" / "workspace") in named, "the settings name the new place")
+        check(not (program / "PADOS-Data").exists(), "nothing is made at the old place")
+        check(len(list((home / "data" / "workspace").iterdir())) >= 2, "both projects lie beside the program")
+        self.desktop("delete-data", "--yes", program=there, PADOS_HOME="")
+        check(not home.exists() and names_below(str(program), str(there)) == [], "it leaves nothing behind")
+        there.rename(unpacked)  # for the next step
+        return {"copied": True, "folders": [about_run.folder(program / "PADOS-Data"), about_run.folder(home)]}
+
+    def _confirmed(self, program: Path, home: Path) -> None:
+        """Every door refuses the data of another place and changes nothing. Then the window asks, and this test clicks Yes."""
+        def files() -> dict[str, int]:
+            return {str(path.relative_to(home)): path.stat().st_mtime_ns for path in home.rglob("*") if path.is_file()}
+
+        before = files()
+        for words in (("open", "--no-browser", "--yes"), ("start",), ("status",), ("stop",), ("delete-data", "--yes")):
+            refused = self.desktop(*words, program=program, expect=4, PADOS_HOME="")
+            check(refused["code"] == "DATA_FROM_ANOTHER_PLACE", f"{words[0]}: {refused}")
+        typed = self.call([str(program / "pados.cmd"), "up", "--json"], LIMITS["command"], PADOS_HOME="")
+        check(typed.returncode == 1 and b"PADOS.exe" in typed.stdout, f"pados up: {typed.stdout[-600:]!r}")
+        check(files() == before, "nothing was changed before the yes")
+        self.guard.question = " ".join(str(home).split())
+        done = self.launcher("open", "--no-browser", program=program, PADOS_HOME="")
+        self.guard.question = ""
+        check(done.returncode == 0 and len(self.guard.answered) == 1, f"one question: {done.returncode} {self.guard.answered}")
 
     def keep_logs(self) -> Path:
         logs = self.work / "logs of the failure"  # the workflow uploads this folder
