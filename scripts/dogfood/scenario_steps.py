@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from model_place import STEP as MODEL_PLACE
+
 PERSON = "the person at the terminal (the script types the confirmation, or a fixture authorizes the model)"
 KEY = "the security key (Chromium's or the script's software authenticator)"
 
@@ -60,6 +62,10 @@ STEPS = (
     Step(2, "knowledge", (Proof("knowledge", ("a_citation_is_proposed_and_decided_by_a_person", "knowledge_survives_a_restart"),
                                 ("playwright_knowledge_live",)),)),
     Step(2, "search", (Proof("knowledge", ("the_second_project_learns_nothing_about_the_first",), ("playwright_knowledge_live",)),)),
+    Step(2, "search by meaning", (Proof("meaning", (
+        "no_question_shares_a_word_with_a_document", "the_model_has_read_every_passage", "a_question_without_a_common_word_finds_its_passage",
+        "the_embedding_model_ran_in_the_worker_of_this_server", "without_the_model_the_same_questions_find_nothing"),
+        ("playwright_search_by_meaning",)),)),
     Step(2, "answer with a citation", (Proof("chat", ("a_real_answer_streams", "a_reference_resolves_to_a_given_source",
                                                       "a_source_opens_its_passage"), ("playwright_chat_live",), (PERSON,)),)),
     Step(2, "artifact", (Proof("research", ("a_campaign_ends_in_a_report_with_exact_sources",), ("playwright_research_and_schedules",)),)),
@@ -74,13 +80,16 @@ STEPS = (
     Step(4, "choice of a model", (Proof("chat", ("a_model_is_suggested_with_reasons",), (), (PERSON,)),)),
     Step(4, "load and inference", (Proof("exclusive", ("the_command_of_the_page_starts_it", "the_running_model_is_measured",
                                                        "chat_answers_first", "governed_call_answers_first"), (), (PERSON,)),
-                                   Proof("chat", ("a_real_answer_streams",), ("playwright_chat_live",), (PERSON,)))),
+                                   Proof("chat", ("a_real_answer_streams", MODEL_PLACE), ("playwright_chat_live",), (PERSON,)))),
+    Step(4, "a picture", (Proof("picture", ("the_runtime_says_that_the_model_sees", "the_model_reads_an_attached_picture",
+                                            "a_draft_from_a_picture_runs_as_approved_work", MODEL_PLACE),
+                                ("playwright_question_about_a_picture",), (PERSON,)),)),
     Step(4, "context limits", (Proof("chat", ("a_question_beyond_the_window_is_refused_before_the_model",
                                                   "a_document_beyond_the_window_is_named_as_left_out"), (), (PERSON,)),)),
     Step(4, "release of the memory", (Proof("exclusive", ("after_the_end_the_model_is_gone", "no_model_server_is_left")),)),
     Step(4, "recovery", (Proof("exclusive", ("a_crash_refuses_every_call", "restore_after_the_crash", "a_second_session_starts",
                                              "chat_answers_second_without_new_measurement"), (), (PERSON,)),)),
-    Step(5, "local", (Proof("chat", ("a_real_answer_streams",), ("playwright_chat_live",), (PERSON,)),)),
+    Step(5, "local", (Proof("chat", ("a_real_answer_streams", MODEL_PLACE), ("playwright_chat_live",), (PERSON,)),)),
     Step(5, "routing", (Proof("gateway", ("discovery_and_model_selection", "classification_refusal_confidential_project",
                                           "routes_diagnostics_two_levels"), ("playwright_live_providers_page",), _GATEWAY),
                         Proof("cloud", ("no_offer_while_a_local_model_can_answer", "a_cloud_model_chosen_by_hand_gets_the_question_and_nothing_else"), (), _GATEWAY))),
@@ -116,7 +125,8 @@ STEPS = (
                                    Proof("setup", ("backup, restore --activate, switch back",)))),
     Step(7, "removal", (Proof("continuous", ("20_program_unchanged_and_uninstall_keeps_the_data",)),
                         Proof("setup", ("uninstall keeps the data, install again", "uninstall with the data")))),
-    Step(8, "register", (Proof("device", ("a_device_joins_with_its_code_and_may_do_nothing_yet", "a_person_authorizes_it_for_one_project"),
+    Step(8, "register", (Proof("device", ("a_device_joins_with_its_code_and_may_do_nothing_yet", "a_device_that_nobody_authorized_gets_no_work",
+                                          "a_person_authorizes_it_for_one_project"),
                                (), _DEVICE),), "a second computer"),
     Step(8, "discover", (Proof("device", ("the_home_computer_sees_its_models_and_state",), ("the_page_shows_the_device_and_its_work",), _DEVICE),), "a second computer"),
     Step(8, "schedule on a device", (Proof("device", ("approved_work_is_sent_to_the_device",), (), _DEVICE),), "a second computer"),

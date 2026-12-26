@@ -58,7 +58,8 @@ def main(args: argparse.Namespace, name: str, exercise: Exercise, settings: Call
     try:
         cluster.start()
         env = identity.prepare(args, run, root, "")
-        env.update({"PADOS_HOME": str(root / "home"), "PADOS_IDENTITY_IDLE_TIMEOUT_SECONDS": "3600", **settings(root)})
+        own = {} if dogfood.INSTALLED and dogfood.INSTALLED.shared else {"PADOS_HOME": str(root / "home")}
+        env.update({**own, "PADOS_IDENTITY_IDLE_TIMEOUT_SECONDS": "3600", **settings(root)})
         control = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
         ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port, f"http://127.0.0.1:{args.web_port}", control)
         ctx.remember("control", control)

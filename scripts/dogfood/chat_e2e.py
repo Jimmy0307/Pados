@@ -43,6 +43,7 @@ import identity_e2e as identity  # noqa: E402 - shared helpers (unchanged)
 import knowledge_e2e as knowing  # noqa: E402 - shared helpers (unchanged)
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers (unchanged)
 import local_summary_e2e as summary  # noqa: E402 - shared helpers (unchanged)
+import model_place  # noqa: E402 - where the model ran
 import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
 
 REPO = dogfood.REPO
@@ -152,15 +153,17 @@ def answer_with_document(run: dogfood.Run, chat: Chat) -> None:
                and usage["output_tokens"] > 0 and usage["cost"] is None and usage["cost_basis"] == "UNKNOWN", usage=usage)
 
 
-def choice_and_limits(run: dogfood.Run, chat: Chat) -> None:
+def choice_and_limits(run: dogfood.Run, chat: Chat, watch: model_place.Watch) -> None:
     """Which model is suggested, and what happens to a text that is longer than the model can take."""
     ask = f"/control/chat/model-suggestion?project_id={chat.project_id}&task=QUESTION&context_tokens="
     _, small = chat.call("GET", f"{ask}200")
+    held = model_place.holding(watch.url, watch.model) is not None
     _, huge = chat.call("GET", f"{ask}1000000")
     chosen = small["suggested"] or {}
-    run.record("a_model_is_suggested_with_reasons", chosen.get("model_ref") == chat.model_ref and bool(chosen["reasons"])
-               and small["authority"] == "NONE" and huge["suggested"] is None and bool(huge["considered"][0]["reasons"]),
-               suggested=chosen, too_long=huge["considered"], resources=small["resources"], advice=small["advice"])
+    run.record("a_model_is_suggested_with_reasons", chosen.get("model_ref") == chat.model_ref and "MEASURED_FOR_THIS" in chosen["reasons"]
+               and bool({"LOADED_ALREADY", "FITS_FREE_GPU_MEMORY", "FITS_FREE_MEMORY_ONLY"} & set(chosen["reasons"]))
+               and chosen["loaded"] is held and small["authority"] == "NONE" and huge["suggested"] is None and "WINDOW_TOO_SMALL" in huge["considered"][0]["reasons"],
+               suggested=chosen, ollama_has_it_loaded=held, too_long=huge["considered"], resources=small["resources"], advice=small["advice"])
 
     def calls() -> int:
         return sum(row["calls"] for row in chat.call("GET", f"/control/model-usage?project_id={chat.project_id}")[1]["by_model"])
@@ -350,7 +353,8 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
                               {"path": "plan.md", "content": DOCUMENT, "idempotency_key": product.key("web-doc")})
         chat, elsewhere = (Chat(browser, args.api_port, item, model_ref) for item in (project_id, other))
         refused, answer = chat.ask(chat.conversation("Too early"), "Hello?")
-        run.record("registered_is_not_authorized", written in {200, 201} and not chat.usable() and refused == 409,
+        run.record("registered_is_not_authorized", written in {200, 201} and not chat.usable() and refused == 409
+                   and answer["error"]["code"] == "MODEL_NOT_AUTHORIZED",
                    document_http=written, http=refused, answer=answer)
         summary.authorize_fixture(env, model_ref, project_id)
         if dogfood.INSTALLED and dogfood.INSTALLED.shared:  # the command says so: the first authorization makes the file that PADOS reads at its start
@@ -361,8 +365,10 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
             server = dogfood.start_server(run, env, args.api_port, "serve_chat_authorized")
         run.record("authorization_reaches_one_project_only", chat.usable() and not elsewhere.usable(),
                    by="TEST_FIXTURE_IN_DISPOSABLE_RUNTIME")
+        watch = model_place.Watch(env, profile)
         answer_with_document(run, chat)
-        choice_and_limits(run, chat)
+        watch.record(run, chat.call("GET", "/control/models")[1]["models"])
+        choice_and_limits(run, chat, watch)
         continue_with_a_summary(run, chat, follow_up_in_the_knowledge_base(ctx, chat))
         stop_ends_the_generation(run, chat)
         server = restart_keeps_the_partial_answer(ctx, server, chat)
@@ -372,8 +378,9 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         else:
             identity.note(run, "playwright_chat_live", "SKIPPED", reason="run without --playwright")
         revoked = summary.cli(env, "revoke", model_ref)
-        refused, _ = chat.ask(chat.conversation("Too late"), "Hello?")
-        run.record("revoking_ends_the_access", revoked.returncode == 0 and not chat.usable() and refused == 409, http=refused)
+        refused, answer = chat.ask(chat.conversation("Too late"), "Hello?")
+        run.record("revoking_ends_the_access", revoked.returncode == 0 and not chat.usable() and refused == 409
+                   and answer["error"]["code"] == "MODEL_NOT_AUTHORIZED", http=refused, answer=answer.get("detail"))
     finally:
         dogfood.stop_server(server)
     product.leak_scan(ctx)
