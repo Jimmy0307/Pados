@@ -9,6 +9,7 @@ const { layout } = require('../home');
 const { cliPackage, platformKey, resolveRuntimePackage } = require('../platform');
 const { activeRuntime, readCurrent, runPython } = require('../runtime');
 const { withLifecycle } = require('../lifecycle-lock');
+const { isHomeOfPados, programFiles } = require('../own-files');
 const { interrupted } = require('../recovery');
 const services = require('../services');
 const { write } = require('../output');
@@ -47,8 +48,8 @@ function sizeOf(target) {
   return fs.readdirSync(target).reduce((sum, name) => sum + sizeOf(path.join(target, name)), 0);
 }
 
-// Application-only removal deletes runtimes, cache and service state; it keeps config/, data/, logs/ and every
-// database. Removing PADOS data is NOT performed by this CLI (expired files: pados storage cleanup;
+// Application-only removal deletes runtimes, cache and service state, as far as PADOS made them (own-files.js); it keeps
+// config/, data/, logs/ and every database. Removing PADOS data is NOT performed by this CLI (expired files: pados storage cleanup;
 // databases belong to the operator); --all-data prints that plan only.
 // Earlier release candidates let Core write artifacts, identity and model connections into the program directory.
 function ownerFilesInRuntime(home) {
@@ -59,11 +60,11 @@ function ownerFilesInRuntime(home) {
 
 function uninstallPlan(home, { allData = false } = {}) {
   const paths = layout(home);
-  const remove = [paths.runtime, paths.cache, paths.state].filter((p) => fs.existsSync(p))
-    .map((p) => ({ path: p, bytes: sizeOf(p) }));
+  const { own, others } = programFiles(home);
+  const remove = own.map((p) => ({ path: p, bytes: sizeOf(p) }));
   const keep = [paths.config, paths.data, paths.logs].filter((p) => fs.existsSync(p));
   const plan = {
-    mode: allData ? 'ALL_DATA_PLAN_ONLY' : 'APPLICATION_ONLY', home, remove, keep,
+    mode: allData ? 'ALL_DATA_PLAN_ONLY' : 'APPLICATION_ONLY', home, remove, keep, not_made_by_pados: others,
     databases: 'never dropped by the CLI (operator-owned PostgreSQL databases)',
     npm: 'npm uninstall -g @pados-ai/cli',
   };
@@ -73,7 +74,8 @@ function uninstallPlan(home, { allData = false } = {}) {
       'back up: pg_dump each PADOS database and copy PADOS_HOME/data and PADOS_HOME/config',
       'this ends the history, decisions and evidence for good: PADOS has no command for it',
       'drop the PADOS databases yourself (DROP DATABASE ...) after verifying the backup',
-      `remove ${home} manually`,
+      others.length || !isHomeOfPados(home)
+        ? `look through ${home} and remove only what belongs to PADOS: it also holds files that PADOS did not make` : `remove ${home} manually`,
       'npm uninstall -g @pados-ai/cli',
     ];
   }
@@ -82,6 +84,15 @@ function uninstallPlan(home, { allData = false } = {}) {
 
 async function uninstall(ctx) {
   return ctx.flags.apply ? withLifecycle(ctx, 'uninstall', () => remove(ctx)) : remove(ctx);
+}
+
+// A folder of the program that holds nothing any more.
+function removeEmptied(home) {
+  const { runtime, cache, state } = layout(home);
+  for (const folder of [runtime, cache, state]) {
+    const stats = fs.lstatSync(folder, { throwIfNoEntry: false });
+    if (stats && stats.isDirectory() && !fs.readdirSync(folder).length) fs.rmdirSync(folder);
+  }
 }
 
 async function remove(ctx) {
@@ -94,6 +105,7 @@ async function remove(ctx) {
     const left = ownerFilesInRuntime(ctx.home);
     if (left.length) throw new PadosError('OWNER_FILES_IN_RUNTIME', { cause: `Your files are still in the program directory: ${left.join(', ')}` });
     for (const item of plan.remove) removeTree(item.path);
+    removeEmptied(ctx.home);
     plan.applied = true;
   } else {
     plan.applied = false;
@@ -106,6 +118,8 @@ async function remove(ctx) {
     for (const item of plan.remove) write(`  - ${item.path} (${item.bytes} bytes)`);
     write('Kept (your data and configuration):');
     for (const item of plan.keep) write(`  + ${item}`);
+    if (plan.not_made_by_pados.length) write('Kept, because it was not made by PADOS / 不是 PADOS 建立的，因此保留：');
+    for (const item of plan.not_made_by_pados) write(`  + ${item}`);
     write(`Databases: ${plan.databases}`);
     if (plan.all_data_steps) plan.all_data_steps.forEach((step, i) => write(`  ${i + 1}. ${step}`));
     if (!plan.applied && plan.mode === 'APPLICATION_ONLY') write('Dry run. Apply with: pados uninstall --apply');

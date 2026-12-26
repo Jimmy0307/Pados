@@ -163,6 +163,9 @@ pados uninstall --apply    # removes runtimes, cache and service state; keeps co
 npm uninstall -g @pados-ai/cli
 ```
 
+`pados uninstall` removes only what PADOS made. Other files in `runtime`, `cache` or `state` are named and stay, for example when
+`PADOS_HOME` names a folder that you also use for something else.
+
 Removing your PADOS data is deliberately manual: `pados uninstall --all-data` prints the steps (backup, purge,
 dropping your databases, deleting the PADOS home).
 

@@ -24,7 +24,10 @@ from pados.install.config_edit import write_text
 FOLDER = "backups"
 EXCHANGE = Path("state") / "database-exchange.json"  # packages/cli/lib/recovery.js looks for it
 EXCHANGE_SCHEMA = "pados.install.exchange.v1"
+UNDO = Path("state") / "database-undo.json"  # the copies that an undo makes, written down before it makes them
+UNDO_SCHEMA = "pados.install.undo.v1"
 _UNDO_NAME = re.compile(r"_(undo\d{14})$")
+_UNDO_FOLDER = re.compile(r"undo-\d{14}")
 _WITH_DATA = frozenset({database.LaneState.CURRENT, database.LaneState.UPGRADE_AVAILABLE})
 _UNSAFE = re.compile(r"[^0-9A-Za-z.-]")
 
@@ -110,15 +113,48 @@ def finish_exchange(settings: Settings, home: Path) -> str | None:
     return str(record["backup"])
 
 
+def _recorded(home: Path) -> tuple[set[str], set[str]]:
+    """Databases and folders that an undo made and did not put to use. A damaged record names nothing: a name alone never
+    proves whose database it is, because ``pados restore --suffix`` accepts the same ones."""
+    try:
+        record = json.loads((home / UNDO).read_text(encoding="utf-8"))
+        databases, folders = {str(name) for name in record["databases"]}, {str(name) for name in record["folders"]}
+        if record["schema"] != UNDO_SCHEMA or not all(backup_targets.NAME.fullmatch(name) and _UNDO_NAME.search(name) for name in databases) \
+                or not all(_UNDO_FOLDER.fullmatch(name) for name in folders):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        return set(), set()
+    return databases, folders
+
+
+def _record(home: Path, databases: set[str], folders: set[str]) -> None:
+    if databases or folders:
+        write_text(home / UNDO, json.dumps({"schema": UNDO_SCHEMA, "databases": sorted(databases), "folders": sorted(folders)}) + "\n")
+    else:
+        (home / UNDO).unlink(missing_ok=True)
+
+
 def _drop_leftovers(settings: Settings, home: Path) -> None:
     """Copies of a backup that a killed ``undo`` had not put to use yet. The backup itself is still there."""
+    databases, folders = _recorded(home)
+    if not databases and not folders:
+        return
+    in_use = {settings.db_name, *(lane.database for lane in database.managed_lanes(settings))}
+    for name in sorted(databases & _names(settings) - in_use):
+        backup_targets.query(settings, "postgres", f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    for folder in folders:
+        shutil.rmtree(home / "cache" / folder, ignore_errors=True)
+    _record(home, set(), set())
+
+
+def undo_copies(settings: Settings, home: Path) -> dict[str, list[str]]:
+    """What is named like a copy of an undo and stands in no record: of an earlier version, or of a person. PADOS only names it."""
+    databases, folders = _recorded(home)
     lanes = [lane.database for lane in database.managed_lanes(settings)]
-    for name in _names(settings):
-        stamp = _UNDO_NAME.search(name)
-        if stamp and any(name == backup_targets.restored_name(lane, stamp[1]) for lane in lanes):
-            backup_targets.query(settings, "postgres", f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-    for folder in (home / "cache").glob("undo-*"):
-        shutil.rmtree(folder, ignore_errors=True)
+    found = {name for name in _names(settings) if (stamp := _UNDO_NAME.search(name))
+             and any(name == backup_targets.restored_name(lane, stamp[1]) for lane in lanes)}
+    return {"databases": sorted(found - databases),
+            "folders": sorted(str(path) for path in (home / "cache").glob("undo-*") if path.name not in folders)}
 
 
 def recover(settings: Settings, home: Path, source: Path | None) -> dict[str, Any]:
@@ -137,10 +173,16 @@ def undo(settings: Settings, home: Path, source: Path) -> dict[str, Any]:
     saved = {str(item["lane"]): str(item["database"]) for item in manifest["databases"]}
     if not saved or any(current.get(lane) != name for lane, name in saved.items()):
         raise BackupError("BACKUP_OF_OTHER_DATABASES")
+    copies, scratch = {backup_targets.restored_name(name, f"undo{stamp}") for name in current.values()}, f"undo-{stamp}"
+    if copies & _names(settings):
+        raise BackupError("RESTORE_DATABASE_EXISTS")  # before the record, which must never name a database that was there
+    databases, folders = _recorded(home)
+    _record(home, databases | copies, folders | {scratch})
     restored = _restored(settings, home, source, manifest, current, f"undo{stamp}")
     kept = {lane: backup_targets.restored_name(name, f"later{stamp}") for lane, name in current.items()}
     _exchange(settings, home, source, [step for lane, name in current.items() for step in
                                        ((name, kept[lane]), (restored[lane], name))])
+    _record(home, databases - copies, folders - {scratch})
     return {"status": "UNDONE", "databases": sorted(current.values()), "kept_aside": kept}
 
 

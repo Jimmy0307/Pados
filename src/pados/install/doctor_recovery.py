@@ -112,6 +112,21 @@ def check_interrupted_restore(settings: Settings, *, reachable: bool) -> dict[st
                     "NO_INTERRUPTED_RESTORE" if reachable else "NOT_ASSESSED", summary)
 
 
+def check_undo_copies(home: Path, settings: Settings, *, reachable: bool) -> dict[str, Any]:
+    from pados.install.update_safety import undo_copies
+
+    try:
+        found = undo_copies(settings, home) if reachable else {}
+    except BackupError:
+        found = {}
+    if any(found.values()):
+        return _finding("undo_copies", "PASS", "UNDO_COPIES_NAMED",
+                        "Some databases or folders are named like copies that an earlier PADOS made while it took an update back. PADOS cannot "
+                        "prove that, so it does not delete them. Look into them first; you may delete them by hand if you do not need them.",
+                        databases=found["databases"], folders=found["folders"])
+    return _finding("undo_copies", "PASS", "NO_UNDO_COPIES", "No copies of an earlier way back were found.")
+
+
 def check_configured_files(settings: Settings) -> dict[str, Any]:
     """The optional files the configuration names, and the identity store: does each one still load?"""
     from pados.control.resource_summary import load_policy
@@ -164,5 +179,6 @@ def check_recovery(home: Path, settings: Settings, database_report: dict[str, An
     away = {database.LaneState.UNREACHABLE.value, database.LaneState.AUTHENTICATION_FAILED.value}
     reachable = bool(states) and not states & away
     return [check_disk_space(home, settings), check_interrupted_update(home, database_report),
-            check_interrupted_restore(settings, reachable=reachable), check_configured_files(settings),
+            check_interrupted_restore(settings, reachable=reachable), check_undo_copies(home, settings, reachable=reachable),
+            check_configured_files(settings),
             check_identity_audit(settings)]

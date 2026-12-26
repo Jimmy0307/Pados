@@ -73,6 +73,8 @@ whoever made it chose its content: **restore only a backup that you made yoursel
    To use the copy at once, stop PADOS and give `--activate` instead of the two names: `pados restore --from FILE --activate`.
    PADOS then migrates the copy if it is older, starts to use it, and keeps what it used before; `pados restore --switch-back`
    exchanges the two again, and `--switch-back --original` returns to what was used before the first of several restores.
+   Only restored databases are migrated. When the backup lacks one, the installation goes on with its own, unchanged; the command
+   then says that `pados update --migrate` is needed first.
    Step 4 is done for you, and the command prints a checklist of step 5.
 3. The databases are created as `<name>_fromold` and the files go to the new folder. **Nothing that exists is replaced.**
 4. The command prints a few lines such as `PADOS_DB_NAME=…`. Put them into `config/pados.env` in place of the lines with the
@@ -109,7 +111,8 @@ than 17 and newer client programs, one temporary SQL script is also unavoidable.
 administrators) can read that folder; on Windows this needs Python 3.12.4 or newer, and with an older one the folder has the
 access rights of your temporary directory. If the
 computer loses power in that moment it stays: `pados doctor` names it (`RESTORE_INTERRUPTED`), and
-`pados storage cleanup` can remove it after a day. Deleting a file does not overwrite the disk; use disk encryption.
+`pados storage cleanup` can remove it after a day, when the folder has the mark that the restore wrote. A folder without it (from an
+earlier version, or your own) is only named: look into it, and delete it by hand. Deleting a file does not overwrite the disk; use disk encryption.
 
 ## When something is wrong
 
@@ -133,6 +136,10 @@ Set `PADOS_COLD_STORAGE_ROOT` to a folder on another disk. `pados storage move-b
 `--confirm HASH` copies it, reads the copy back, compares every checksum, makes the copy and its name durable on the disk,
 reads the original again, and only then deletes it. It deletes exactly the files that the preview counted. A cold storage disk
 whose file system cannot confirm this gets no backup, or gets a copy while the original stays.
+
+The copy is private to your account, where the file system of that disk knows rights; FAT and exFAT, common on USB sticks, do
+not, so use an encrypted backup there. A disk that cannot keep two names apart that differ only in capital letters refuses such a
+backup (`COLD_STORAGE_NAMES_COLLIDE`), and nothing is moved.
 
 `COPIED_ORIGINAL_KEPT` means that both exist, and `reason` says why: `ORIGINAL_CHANGED` (something changed during the move;
 compare the two, the copy is what the preview showed), `COLD_STORAGE_NOT_DURABLE`, or `ORIGINAL_NOT_DELETED` (a file is in use

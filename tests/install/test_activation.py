@@ -110,6 +110,15 @@ def test_the_command_restores_switches_and_says_what_is_left(home: Path, monkeyp
     assert back["status"] == "SWITCHED_BACK" and parse_env_text(_text(home)) == parse_env_text(OLD)
 
 
+def test_the_person_reads_that_a_database_outside_the_backup_is_older(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PADOS_HOME", str(home))
+    monkeypatch.setattr(backup_cli, "refuse_while_running", lambda _settings: None)
+    monkeypatch.setattr(backup_cli, "_restore", lambda *_: {"status": "RESTORED", "databases": {}, "settings": NEW})
+    monkeypatch.setattr(activation, "prepare", lambda *_: "MIGRATED" + activation.OTHERS_PENDING)
+    said = backup_cli.run_restore(_arguments(home), lambda _: None)["next"]  # type: ignore[arg-type,return-value]
+    assert "pados update --migrate" in said and "不在備份" in said and "--switch-back" in said
+
+
 @pytest.mark.parametrize(("changes", "code"), [({"from_environment": True}, "INSTALLATION_REQUIRED"),
                                                ({"activate": False}, "RESTORE_TARGETS_REQUIRED"),
                                                ({"activate": False, "switch_back": True}, "NOTHING_TO_SWITCH_BACK")])
