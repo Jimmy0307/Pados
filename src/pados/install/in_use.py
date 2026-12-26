@@ -55,14 +55,21 @@ def _is_used(path: str, folder: bool) -> bool:
     return not folder and _open_error(path, _WRITE_DATA) in _IN_USE and _is_program(path)
 
 
+def _is_link(path: str) -> bool:
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
 def _everything(top: Path) -> Iterator[tuple[str, bool]]:
-    if top.is_symlink() or top.is_junction() or not top.is_dir():
+    """Of a link or a junction only itself. os.walk goes into junctions, so they are taken out before it goes down."""
+    if _is_link(str(top)) or not top.is_dir():
         yield str(top), top.is_dir()
         return
     for folder, folders, files in os.walk(top):
         yield folder, True
         yield from ((os.path.join(folder, name), False) for name in files)
-        yield from ((path, True) for name in folders if os.path.islink(path := os.path.join(folder, name)) or os.path.isjunction(path))
+        links = {name for name in folders if _is_link(os.path.join(folder, name))}
+        folders[:] = [name for name in folders if name not in links]
+        yield from ((os.path.join(folder, name), True) for name in links)
 
 
 def first(paths: Iterable[Path]) -> Path | None:

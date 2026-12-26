@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import shutil
 import subprocess
@@ -176,6 +177,37 @@ def test_a_person_is_told_in_words(program: Scripted, monkeypatch: pytest.Monkey
     said.clear()
     _main(program, monkeypatch, "--quiet")
     assert not said
+
+
+def _junction(at: Path, target: Path) -> None:
+    import _winapi
+
+    at.parent.mkdir(parents=True, exist_ok=True)
+    _winapi.CreateJunction(str(target), str(at))
+
+
+def test_what_a_junction_points_to_is_not_looked_at_and_stays(program: Scripted, hold: Holder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = program.home()
+    _filled(home)
+    letter = tmp_path / "of the person" / "inner" / "letter.txt"
+    letter.parent.mkdir(parents=True)
+    letter.write_text("mine", encoding="ascii")
+    _junction(home / "factory-work" / "task" / "link", letter.parents[1])
+    hold(letter, "open", 60)
+    monkeypatch.setattr(desktop_data, "WAIT_SECONDS", 1.0)
+    assert desktop.cmd_delete_data(program, YES)["status"] == "DELETED"
+    assert not home.exists() and letter.read_text(encoding="ascii") == "mine"
+
+
+def test_junctions_to_the_folder_itself_are_looked_at_once(tmp_path: Path) -> None:
+    top = tmp_path / "top"
+    (top / "folder").mkdir(parents=True)
+    (top / "folder" / "file.txt").touch()
+    links = [top / "one", top / "two", top / "folder" / "three"]
+    for link in links:
+        _junction(link, top)
+    looked_at = sorted(path for path, _ in itertools.islice(in_use._everything(top), 100))
+    assert looked_at == sorted(map(str, [top, top / "folder", top / "folder" / "file.txt", *links]))
 
 
 def test_the_look_changes_nothing_and_leaves_nothing_open(tmp_path: Path) -> None:
