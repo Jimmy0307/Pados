@@ -63,6 +63,7 @@ class FakeOllama:
         self.version = version
         self.loaded = False
         self.used_by_others = False  # another program asks the model all the time: it does not leave the memory
+        self.load_fails = False  # HTTP 500 as Ollama gives it when the memory is too small
         self.size_vram = 6_400_000_000  # of the 6.4 GB the model has
         self.reasoning_tokens = reasoning_tokens
         self.thinking_despite_disabled = thinking_despite_disabled
@@ -163,6 +164,8 @@ class FakeOllama:
                 elif self.path == "/api/generate" and body.get("keep_alive") == 0:
                     fake.loaded = False
                     self._json({"done": True})
+                elif self.path == "/api/chat" and fake.load_fails:
+                    self._json({"error": "llama runner process has terminated"}, 500)
                 elif self.path == "/api/chat":
                     load = 0 if fake.loaded else 1_500_000_000
                     fake.loaded = True

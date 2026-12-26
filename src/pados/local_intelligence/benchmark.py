@@ -43,6 +43,9 @@ MAX_OUTPUT_CHARS = 8000
 SEED = 42
 
 
+NOT_LOADED = "MODEL_COULD_NOT_BE_LOADED"
+
+
 class BenchmarkRefused(RuntimeError):
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -384,7 +387,12 @@ class BenchmarkRunner:
         """One short round before the minutes of work: whether the model and the card are quiet enough for a result."""
         if not self.needs_memory or self.own_memory is not None or not self.client.can_unload:
             return
-        found = self._own(base_context([]))
+        try:
+            found = self._own(base_context([]))
+        except (httpx.HTTPStatusError, httpx.TimeoutException):  # the runtime is there and did not get the model to answer
+            raise MeasurementSpoiled(NOT_LOADED) from None
+        except httpx.HTTPError:
+            raise MeasurementSpoiled("RUNTIME_UNREACHABLE") from None
         self.record({**found.record(), "record_type": "first_look"})
         if found.refusal is not None:
             raise MeasurementSpoiled(found.refusal)

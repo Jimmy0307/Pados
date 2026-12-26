@@ -128,7 +128,7 @@ def test_a_card_that_only_others_use_is_refused_with_the_reason(world: Any, monk
 
 
 def _answers(runtime: FakeOllama) -> int:
-    return sum(1 for item in runtime.requests if item.get("messages"))
+    return sum(1 for item in runtime.requests if item["body"].get("messages"))
 
 
 def test_a_model_that_others_use_ends_the_measurement_at_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,6 +138,15 @@ def test_a_model_that_others_use_ends_the_measurement_at_once(world: Any, monkey
     said = measure(models).output
     assert "REFUSED MODEL_USED_DURING_MEASUREMENT" in said and "Do not use" in said and "請勿使用" in said
     assert _answers(runtime) == 0 and reports(settings) == []
+
+
+def test_a_model_that_can_not_be_loaded_is_said_at_once(world: Any) -> None:
+    settings, runtime, models = world
+    runtime.load_fails = True
+    done = measure(models)
+    assert done.exit_code == 1 and "REFUSED MODEL_COULD_NOT_BE_LOADED" in done.output
+    assert "smaller model" in done.output and "較小的模型" in done.output
+    assert _answers(runtime) == 1 and reports(settings) == []
 
 
 def test_a_card_that_moves_ends_the_measurement_before_the_long_tasks(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:

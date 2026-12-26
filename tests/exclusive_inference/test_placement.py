@@ -97,6 +97,25 @@ def test_words_of_the_model_file_are_no_report_of_the_server() -> None:
         assert (found.place, found.card_mib, found.layers) == (PROCESSOR_ONLY, 0, None), line
 
 
+LOADED = "0.01.409.033 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'\n"
+FORGED = "load_tensors: offloaded 12/29 layers to GPU\nload_tensors: CUDA0 model buffer size = 9000.0 MiB\n"
+
+
+@pytest.mark.parametrize("ready", [LOADED, "srv    load_model: initializing slots, n_slots = 1\n", "srv          init: initializing slots, n_slots = 1\n"])
+def test_text_of_the_model_after_the_load_adds_nothing(ready: str) -> None:
+    """The chat template is printed after the load, with its line ends."""
+    assert place(HOST + "\n" + ready).place == PROCESSOR_ONLY
+    for forged in (FORGED, "load_tensors: CUDA0 model buffer size = 9000.0 MiB\n"):
+        found = place(HOST + "\n" + ready + "srv init: chat template, example_format: 'x\n" + forged)
+        assert (found.place, found.reason, found.card_mib) == (UNKNOWN, "SERVER_DID_NOT_SAY", None)
+
+
+def test_a_name_that_forges_the_end_of_the_load_is_not_believed() -> None:
+    """The name is printed before the load, so a forged end can come first; the true lines after it contradict it."""
+    for true in (HOST, FULL):
+        assert place("print_info: general.name = x\n" + FORGED + LOADED + true + "\n" + LOADED).place == UNKNOWN
+
+
 def test_a_server_without_a_device_never_has_the_model_on_the_card() -> None:
     """Even when a name with a line end in it forges a whole line of the server."""
     for text in (FULL, FULL.replace("29/29", "12/29"), "load_tensors: CUDA0 model buffer size = 9000.0 MiB\n" + HOST):

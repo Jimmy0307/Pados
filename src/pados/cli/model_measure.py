@@ -14,7 +14,7 @@ from pados.config import Settings, get_settings
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import ProviderKeyResolver
 from pados.identity.person import confirmed
-from pados.local_intelligence.benchmark import BenchmarkRefused
+from pados.local_intelligence.benchmark import NOT_LOADED, BenchmarkRefused
 from pados.local_intelligence.memory_phase import USED
 from pados.local_intelligence.measurement import UNKNOWN_LICENSE, MeasurementTarget, directory_name, measure
 from pados.local_intelligence.profile_builder import EvidenceRefused
@@ -36,6 +36,14 @@ _MEMORY_REFUSED = {
         "Another program used the model, or the runtime did not release it. The measurement ended at once and stored no result. "
         "Do not use the model until a measurement has ended, then measure again.",
         "有其他程式使用了這個模型，或執行環境沒有釋放它，因此量測立即結束，沒有儲存結果。量測結束前請勿使用這個模型，然後再量測。"),
+    NOT_LOADED: (
+        "The runtime could not load the model. Mostly there is too little free memory. Nothing was stored as a result. Close "
+        "programs that use much memory, or take a smaller model, then measure again. The log of the runtime has the exact reason.",
+        "執行環境無法載入這個模型，通常是可用記憶體不足，因此沒有儲存結果。請關閉佔用大量記憶體的程式，或改用較小的模型，"
+        "然後再量測。執行環境的記錄檔中有確切原因。"),
+    "RUNTIME_UNREACHABLE": (
+        "The runtime stopped answering. Start it, then measure again. Nothing was stored as a result.",
+        "執行環境沒有回應，因此沒有儲存結果。請啟動它後再量測。"),
     "GPU_MEMORY_NOT_ATTRIBUTABLE": (
         "This server does not say how much memory its model has, and the driver does not say it for single programs. Nothing "
         "was stored. Start the model with 'pados exclusive run', which sees it, and measure in a second terminal while it runs. Or "

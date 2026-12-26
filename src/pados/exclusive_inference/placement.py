@@ -35,6 +35,8 @@ _HEAD = r"^(?:[\d.]{1,20} )?(?:[A-Z] )?"
 _LAYERS = re.compile(_HEAD + r"(?:llm_)?load_tensors:\s+offloaded (\d{1,5})/(\d{1,5}) layers to GPU\s*$")
 _BUFFER = re.compile(_HEAD + r"\w{1,40}:\s+([A-Za-z][\w.-]{0,40})\s+(model|KV|RS|compute|output) buffer size\s*=\s*"
                      r"(\d{1,8}(?:\.\d+)?) MiB\s*$")
+# The load is over. What a server prints after this, the chat template for example, is text of the model.
+_LOADED = re.compile(_HEAD + r"srv\s+(?:load_model|init): initializing(?: slots)?, n_slots = \d")
 _CUDA = re.compile(r"^cuda_v(\d{1,3})$")
 _LIBRARY = "ggml-cuda.dll" if os.name == "nt" else "libggml-cuda.so"
 _SEARCH = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
@@ -181,9 +183,15 @@ class LoadLog:
     def __init__(self) -> None:
         self._layers: tuple[int, int] | None = None
         self._buffers: dict[bool, dict[str, float]] = {True: {}, False: {}}
+        self._over = self._doubt = False
 
     def line(self, text: str) -> None:
-        if "layers to GPU" in text and (found := _LAYERS.search(text)):
+        if self._over:
+            # The true server is silent about memory now. Either this line is of the model, or the end was: believe none.
+            self._doubt = self._doubt or bool(_LAYERS.search(text) or _BUFFER.search(text))
+        elif "n_slots" in text and _LOADED.search(text):
+            self._over = True
+        elif "layers to GPU" in text and (found := _LAYERS.search(text)):
             self._layers = int(found[1]), int(found[2])
             self._buffers = {True: {}, False: {}}  # a trial run before the real load prints sizes too
         elif "buffer size" in text and (part := _BUFFER.search(text)):
@@ -200,7 +208,7 @@ class LoadLog:
         if devices.names == ():  # it was asked and has none, so a line that names a card is not true
             return Placement(PROCESSOR_ONLY, NO_DEVICE if wanted else NOT_WANTED, None, None, 0 if host else None,
                              seen.host_mib if host else None)
-        if not weights and not outside:
+        if self._doubt or (not weights and not outside):
             return Placement(UNKNOWN, NOT_SAID)
         if not weights:
             return replace(seen, place=PROCESSOR_ONLY, reason=NOT_USED if wanted else NOT_WANTED)
