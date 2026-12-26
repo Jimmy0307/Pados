@@ -154,6 +154,7 @@ jobs:
         env:
           INSTALLER_TESTS: >-
             tests/release_supply_chain/test_native_files.py
+            tests/release_supply_chain/test_acceptance_entries.py
             tests/release_supply_chain/test_windows_launcher.py
             tests/release_supply_chain/test_windows_halt.py
             tests/release_supply_chain/test_windows_switch.py
