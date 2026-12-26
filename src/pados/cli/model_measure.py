@@ -14,7 +14,8 @@ from pados.config import Settings, get_settings
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import ProviderKeyResolver
 from pados.identity.person import confirmed
-from pados.local_intelligence.benchmark import BenchmarkRefused
+from pados.local_intelligence.benchmark import NOT_LOADED, BenchmarkRefused
+from pados.local_intelligence.memory_phase import USED
 from pados.local_intelligence.measurement import UNKNOWN_LICENSE, MeasurementTarget, directory_name, measure
 from pados.local_intelligence.profile_builder import EvidenceRefused
 from pados.local_intelligence.runtimes import RuntimeEndpoint
@@ -26,6 +27,33 @@ from pados.runtime_plane.plan import gateway_model_ref
 from pados.runtime_plane.reservations import Demand, ReservationRefused
 
 MEASURE_SECONDS = 86_400.0  # an upper bound; the place is given back when this process ends
+_MEMORY_REFUSED = {
+    "GPU_MEMORY_BASE_MOVED": (
+        "Other programs used the graphics card at the same time, so its memory cannot be told apart from that of this model. "
+        "Nothing was stored as a result. Close programs that use the card, then measure again.",
+        "其他程式同時使用顯示卡，無法分辨哪些記憶體屬於這個模型，因此沒有儲存結果。請關閉使用顯示卡的程式後再量測。"),
+    USED: (
+        "Another program used the model, or the runtime did not release it. The measurement ended at once and stored no result. "
+        "Do not use the model until a measurement has ended, then measure again.",
+        "有其他程式使用了這個模型，或執行環境沒有釋放它，因此量測立即結束，沒有儲存結果。量測結束前請勿使用這個模型，然後再量測。"),
+    NOT_LOADED: (
+        "The runtime could not load the model. Mostly there is too little free memory. Nothing was stored as a result. Close "
+        "programs that use much memory, or take a smaller model, then measure again. The log of the runtime has the exact reason.",
+        "執行環境無法載入這個模型，通常是可用記憶體不足，因此沒有儲存結果。請關閉佔用大量記憶體的程式，或改用較小的模型，"
+        "然後再量測。執行環境的記錄檔中有確切原因。"),
+    "RUNTIME_UNREACHABLE": (
+        "The runtime stopped answering. Start it, then measure again. Nothing was stored as a result.",
+        "執行環境沒有回應，因此沒有儲存結果。請啟動它後再量測。"),
+    "GPU_MEMORY_NOT_ATTRIBUTABLE": (
+        "This server does not say how much memory its model has, and the driver does not say it for single programs. Nothing "
+        "was stored. Start the model with 'pados exclusive run', which sees it, and measure in a second terminal while it runs. Or "
+        "use Ollama.",
+        "這個伺服器沒有回報模型使用多少記憶體，驅動程式也不提供個別程式的數字，因此沒有儲存任何內容。"
+        "請用「pados exclusive run」啟動模型（可以取得數字），並在它執行時於另一個終端機量測；也可以改用 Ollama。"),
+    "GPU_MEMORY_NOT_MEASURED": (
+        "The runtime says that the model is on the graphics card, but the use of the card could not be read (nvidia-smi). "
+        "Nothing was stored as a result.",
+        "執行環境回報模型在顯示卡上，但無法讀取顯示卡的用量（nvidia-smi），因此沒有儲存結果。")}
 ProviderArgument = Annotated[str, typer.Argument(help="The provider id shown on the Models page.")]
 
 
@@ -75,6 +103,8 @@ def model_measure(
     except (*_ERRORS, BenchmarkRefused, EvidenceRefused, ReservationRefused) as exc:
         if str(exc) == "MODEL_STORE_NOT_FOUND":
             typer.echo("Ollama keeps this model in another folder. Name it with --models-dir.", err=True)
+        for line in _MEMORY_REFUSED.get(getattr(exc, "code", ""), ()):
+            typer.echo(line, err=True)
         raise _refuse(exc) from None
 
 

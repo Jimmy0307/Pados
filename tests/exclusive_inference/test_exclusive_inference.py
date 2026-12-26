@@ -48,6 +48,11 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 """
 
 
+@pytest.fixture(autouse=True)
+def _silent_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session, "_LOG_LAG_SECONDS", 0.0)  # the stand-in never says where its model is
+
+
 def _fact(process: psutil.Process, **change: Any) -> ProcessFact:
     fact = ProcessFact(process.pid, process_start(process), process.name(), process.exe(), 10, False, False, None)
     return replace(fact, **change)

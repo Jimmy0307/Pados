@@ -35,14 +35,16 @@ export function limitFrom(form: { provider: string; currency: string; amount: st
 
 export type ExclusiveState = "IDLE" | "STARTING" | "RUNNING" | "ENDING" | "NEEDS_RESTORE" | "UNREADABLE";
 export type PausedProgram = { name: string; outcome: string };
+export type Placement = { place: string; reason: string; layers_on_card: number | null; layers: number | null; card_mib: number | null; host_mib: number | null };
+export type ServerDevices = { names: string[] | null; part: string | null };
 export type ExclusiveStatus = {
   state: ExclusiveState; commands: { plan: string; status: string; restore: string };
-  session: { started_at: string; model: string | null; endpoint: string | null; context_tokens: number | null; paused: PausedProgram[] } | null;
-  last_receipt: { started_at: string | null; finished_at: string | null; failure: string | null; paused: PausedProgram[] } | null;
+  session: { started_at: string; model: string | null; endpoint: string | null; context_tokens: number | null; paused: PausedProgram[]; placement?: Placement | null } | null;
+  last_receipt: { started_at: string | null; finished_at: string | null; failure: string | null; paused: PausedProgram[]; placement?: Placement | null } | null;
 };
 export type MemoryEstimate = { parts: number; model_mib: number; gpu_share_mib: number; ram_needed_mib: number; ram_available_mib: number; fits: boolean };
 export type ExclusiveCheck = {
-  plan_id: string; ready: boolean; refusals: string[]; resources: Capacity["resources"]; memory: MemoryEstimate | null;
+  plan_id: string; ready: boolean; refusals: string[]; resources: Capacity["resources"]; memory: MemoryEstimate | null; devices?: ServerDevices;
   will_pause: { name: string; rss_mib: number }[]; ai_runtimes: { name: string; processes: number; rss_mib: number }[];
   other_programs: { processes: number; rss_mib: number }; command: string | null;
 };
@@ -58,7 +60,7 @@ export const TASKS = ["QUESTION", "SUMMARY", "EXTRACTION", "REASONING", "CODE"] 
 export type Task = (typeof TASKS)[number];
 export type ConsideredModel = {
   provider_id: string; model: string; model_ref: string; success_floor: number | null; first_token_seconds: number | null;
-  loaded: boolean; fits_free_memory: boolean; context_room: number; reasons: string[]; resource_reasons: string[];
+  loaded: boolean; fits_free_memory: boolean; context_room: number; reasons: string[]; resource_reasons: string[]; memory_basis?: string;
 };
 export type Suggestion = {
   task: Task; suggested: ConsideredModel | null; considered: ConsideredModel[]; resources: Capacity["resources"];

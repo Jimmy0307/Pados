@@ -17,6 +17,7 @@ from pados.compute_node.line_stream import CancelToken
 from pados.identity.scopes import SESSION_ALLOWED, SESSION_DENIED
 from pados.providers.setup import ProvidersSetupStore
 from pados.runtime_plane.capacity import reservation_book
+from pados.local_intelligence.bench_tasks import BENCHMARK_VERSION
 from pados.runtime_plane.models import AUTHORIZE, BLOCKED, MEASURE, READY, REGISTER, next_step
 from pados.runtime_plane.reservations import Demand
 
@@ -137,3 +138,12 @@ REPORT = {"path": "C:/x y/R.json", "profile_id": "mcp-1", "kind": "ollama", "dig
 def test_the_next_step_is_exact(row: dict[str, Any], reports: list[dict[str, Any]], step: str, command: str | None) -> None:
     found = next_step("p", "ollama", "0.40.0", {**ROW, **row}, reports)
     assert (found["step"], found["command"]) == (step, command)
+
+
+def test_a_ready_model_with_a_doubtful_memory_gets_the_newer_measurement_offered() -> None:
+    row = {**ROW, "governance": "AUTHORIZED_AND_MEASURED"}
+    new, old = {**REPORT, "benchmark": BENCHMARK_VERSION}, {**REPORT, "benchmark": "1.1.0"}
+    assert next_step("p", "ollama", "0.40.0", row, [new], doubtful=True)["step"] == REGISTER
+    assert next_step("p", "ollama", "0.40.0", row, [old], doubtful=True)["step"] == READY
+    assert next_step("p", "ollama", "0.40.0", row, [new])["step"] == READY
+    assert next_step("p", "ollama", "0.41.0", row, [new], doubtful=True)["step"] == READY

@@ -30,6 +30,8 @@ from pados.learning.profiles import wilson_lower_bound
 from pados.local_intelligence.bench_summary import summarize
 from pados.local_intelligence.bench_tasks import long_context_tasks, quality_tasks, task_set_digest
 from pados.local_intelligence.benchmark import normalize_digest
+from pados.local_intelligence.memory_basis import constraints_of
+from pados.local_intelligence.memory_phase import CARD, ModelMemory, read_record
 from pados.resources.capability_profile import (
     CapabilityConstraint,
     CapabilityEvidenceRef,
@@ -74,7 +76,10 @@ CATEGORY_MAP: Mapping[str, Mapping[str, MeasuredCapability]] = {
 }
 # 1.1.0 (M4.1) changed only harness instrumentation (total request deadline, process/config telemetry,
 # concurrency semantics); its task categories are identical.
-CATEGORY_MAP = {**CATEGORY_MAP, "pados-local-bench-1.1.0": CATEGORY_MAP["pados-local-bench-1.0.0"]}
+CATEGORY_MAP = {name: CATEGORY_MAP["pados-local-bench-1.0.0"] for name in (
+    "pados-local-bench-1.0.0", "pados-local-bench-1.1.0", "pados-local-bench-1.2.0")}
+# Their figure of the GPU is the use of the whole card. An archive of them still gives the same profile, with the same id.
+WHOLE_CARD_VERSIONS = frozenset({"pados-local-bench-1.0.0", "pados-local-bench-1.1.0"})
 CODE_TASKS: Mapping[str, MeasuredCapability] = {"code_generate": MeasuredCapability.CODE_GENERATION,
                                                 "code_repair": MeasuredCapability.CODE_REPAIR}
 CONTEXT_CATEGORIES = {"long_context_8k": 8192, "long_context_16k": 16384}
@@ -353,7 +358,8 @@ def _serialized(results: list[dict[str, Any]]) -> bool:
 
 
 # benchmark version -> the sampling every call of that version used (the client sets it; raw calls record the rest).
-BENCHMARK_TEMPERATURE: Mapping[str, float] = {"pados-local-bench-1.0.0": 0.0, "pados-local-bench-1.1.0": 0.0}
+BENCHMARK_TEMPERATURE: Mapping[str, float] = {"pados-local-bench-1.0.0": 0.0, "pados-local-bench-1.1.0": 0.0,
+                                               "pados-local-bench-1.2.0": 0.0}
 # Phases of the pinned benchmark whose calls never carry an output schema (fixed prompts outside the task set).
 UNCONSTRAINED_PHASES = frozenset({"cold_start", "warm_start", "determinism"})
 
@@ -414,6 +420,19 @@ def execution_conditions(raw: tuple[dict[str, Any], ...], meta: Mapping[str, Any
             max_observed_output_tokens=observed, sample_size=len(used),
             evidence_refs=tuple(sorted({str(c.get("task_id")) for c in used}))[:64]))
     return tuple(conditions)
+
+
+def _own_memory(raw: Iterable[Mapping[str, Any]], version: str) -> ModelMemory | None:
+    """The model's own memory. None for an old archive, which has only the whole card."""
+    if version in WHOLE_CARD_VERSIONS:
+        return None
+    try:
+        found = read_record(dict(next(r for r in raw if r.get("record_type") == "memory")))
+    except (StopIteration, TypeError):
+        raise EvidenceRefused("GPU_MEMORY_NOT_MEASURED") from None
+    if found.refusal is not None or found.place is None:
+        raise EvidenceRefused(found.refusal or "GPU_MEMORY_NOT_MEASURED")
+    return found
 
 
 def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archive_sha256: str,
@@ -567,6 +586,12 @@ def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archi
     base_calls = [r for r in calls if (r.get("options") or {}).get("num_ctx") == base_ctx]
     gpu_peak = max((int((r.get("resources") or {}).get("gpu_mem_used_peak_mib") or 0) for r in base_calls), default=0)
     resident = max((int(m["size"]) for ctx, m in residency if ctx == base_ctx), default=0) // 2**20
+    own = _own_memory(raw, str(meta["benchmark_version"]))
+    cuda = bool((evidence.before.get("derived") or {}).get("cuda_available"))
+    if own is not None:  # the computer has a card; that says nothing about where this model ran
+        base_ctx, gpu_peak, resident = own.context_tokens, own.card_mib, own.reported_mib
+        cuda = own.place == CARD
+        constraints.extend(constraints_of(own))
     pull = next(r for r in raw if r.get("record_type") == "pull")
     tags: Mapping[str, Any] = next((m for m in _runtime(evidence.runtime_before).get("models") or []
                                     if m.get("name") == pin.artifact_ref), {})
@@ -582,8 +607,8 @@ def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archi
         weights_format=tags.get("format"))
     binding = ModelRuntimeBinding(
         runtime_family=artifact.runtime_family, runtime_version=pin.runtime_version, protocol="native",
-        endpoint_scope="LOOPBACK", accelerator=AcceleratorRuntime.CUDA if (evidence.before.get("derived") or {}).get(
-            "cuda_available") else AcceleratorRuntime.CPU, device_profile_id=device_id,
+        endpoint_scope="LOOPBACK", accelerator=AcceleratorRuntime.CUDA if cuda else AcceleratorRuntime.CPU,
+        device_profile_id=device_id,
         configuration=(("MEASURED_CONTEXT_LENGTHS", ",".join(str(c) for c in contexts)),
                        ("SAMPLING", "temperature=0 seed=" + str(meta.get("seed"))),
                        ("SERVER_SETTINGS", "NOT_CAPTURED")))

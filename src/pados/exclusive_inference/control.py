@@ -19,6 +19,7 @@ import psutil  # type: ignore[import-untyped]
 from pados.connectivity.storage import atomic_write_json, read_json
 from pados.exclusive_inference.config import ExclusiveError, program_key
 from pados.exclusive_inference.inventory import ProcessFact
+from pados.exclusive_inference.placement import Placement, read_placement
 from pados.runtime_plane.process_start import process_start, same_process
 
 STATE_SCHEMA = "pados.exclusive-inference.state.v1"
@@ -44,6 +45,7 @@ class Served:
     model_path: str
     context_tokens: int
     projector: str | None = None
+    placement: Placement | None = None  # where the model runs; unknown in records of older versions
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,8 @@ class SessionState:
                 "owner": {"pid": self.owner_pid, "created": self.owner_created},
                 "paused": [vars(item) for item in self.paused],
                 "server": None if self.server_pid is None else {"pid": self.server_pid, "created": self.server_created},
-                "served": None if self.served is None else vars(self.served)}
+                "served": None if self.served is None else {
+                    **vars(self.served), "placement": self.served.placement and self.served.placement.as_dict()}}
 
 
 def _served(item: Any) -> Served | None:
@@ -71,7 +74,7 @@ def _served(item: Any) -> Served | None:
     if not all(isinstance(item[name], str) for name in ("endpoint", "model", "model_path")):
         raise ValueError
     return Served(item["endpoint"], item["model"], item["model_path"], int(item["context_tokens"]),
-                  item.get("projector"))
+                  item.get("projector"), read_placement(item.get("placement")))
 
 
 def _parse(document: Any) -> SessionState:

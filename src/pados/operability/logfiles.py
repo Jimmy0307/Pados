@@ -18,7 +18,7 @@ import re
 import sys
 import threading
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -217,14 +217,15 @@ def captured_output(component: str, policy: LogPolicy) -> Iterator[SegmentWriter
         writer.close()
 
 
-def pump(source: IO[bytes], writer: SegmentWriter) -> threading.Thread:
-    """Copy the output of a child program into the bounded log until the program closes it."""
+def pump(source: IO[bytes], writer: SegmentWriter, watch: Callable[[str], None] = lambda _: None) -> threading.Thread:
+    """Copy the output of a child program into the bounded log until the program closes it. ``watch`` sees every line too."""
 
     def copy() -> None:
         stream = LogStream(None, writer)
         with io.TextIOWrapper(source, encoding="utf-8", errors="replace") as text:
             while part := text.readline(MAX_TEXT):
                 stream.write(part)
+                watch(part)
         stream.finish()
         writer.close()
 

@@ -16,7 +16,9 @@ from pados.exclusive_inference.control import StateStore, owner_alive
 from pados.exclusive_inference.evaluate import evaluate, llama_server_call, ollama_call
 from pados.exclusive_inference.live import LARGE, SMALL, config_file, evaluation_file, session_store
 from pados.exclusive_inference.model_files import manifest_digest, model_parts
-from pados.exclusive_inference.session import ExclusiveSession, measure, plan, recover
+from pados.exclusive_inference.placement import NO_DEVICE, PROCESSOR_ONLY, Placement
+from pados.exclusive_inference.placement_text import MEANING_OF_REFUSAL, NOT_ASKED, explain, status_word
+from pados.exclusive_inference.session import NEEDS_THE_CARD, ExclusiveSession, ask_server, measure, plan, recover
 from pados.runtime_plane.book_repair import MEANINGS
 from pados.runtime_plane.capacity import session_claim, session_obstacle
 from pados.runtime_plane.reservations import STORE_UNREADABLE
@@ -25,7 +27,7 @@ exclusive_app = typer.Typer(no_args_is_help=True, help="Exclusive Inference Mode
 _MEANINGS = {"MEASUREMENT_HOLDS_GPU": (
     "A model is being measured and holds the GPU alone. It is not stopped. Wait until it ends, or cancel it, then try again.",
     "目前正在量測模型並獨占 GPU，系統不會中止它。請等它結束或先取消量測，然後再試。"),
-    STORE_UNREADABLE: MEANINGS[STORE_UNREADABLE]}
+    STORE_UNREADABLE: MEANINGS[STORE_UNREADABLE], NEEDS_THE_CARD: MEANING_OF_REFUSAL}
 ConfigOption = Annotated[Path | None, typer.Option(
     "--config", help="Exclusive inference configuration (JSON). Default: exclusive-inference/config.json in PADOS_HOME.")]
 
@@ -42,6 +44,11 @@ def _show(document: dict[str, Any]) -> None:
     typer.echo(json.dumps(document, indent=2, ensure_ascii=False))
 
 
+def _say(found: Placement) -> None:
+    for line in explain(found):
+        typer.echo(line, err=True)
+
+
 def _refuse(exc: ExclusiveError) -> typer.Exit:
     typer.echo(f"REFUSED {exc.code}", err=True)
     for line in _MEANINGS.get(exc.code, ()):
@@ -50,10 +57,25 @@ def _refuse(exc: ExclusiveError) -> typer.Exit:
 
 
 @exclusive_app.command("plan")
-def exclusive_plan(config: ConfigOption = None) -> None:
-    """Show what would be paused and whether the model can start. Changes nothing."""
+def exclusive_plan(
+    config: ConfigOption = None,
+    ask: Annotated[bool, typer.Option("--ask-server", help="Also START the configured server program for a moment, without a "
+                                      "model, and ask which graphics cards it sees.")] = False,
+) -> None:
+    """Show what would be paused and whether the model can start. Pauses, loads and starts nothing.
+
+    With --ask-server it starts the program that the configuration names. Look at the configuration first."""
     try:
-        _show(plan(_config(config), _store(), obstacle=session_obstacle(get_settings())).as_dict())
+        chosen, store = _config(config), _store()
+        if ask:
+            ask_server(chosen, store)
+        found = plan(chosen, store, obstacle=session_obstacle(get_settings()))
+        _show(found.as_dict())
+        if chosen.runtime.gpu_layers != 0 and found.devices.names == ():
+            _say(Placement(PROCESSOR_ONLY, NO_DEVICE))
+        elif chosen.runtime.gpu_layers != 0 and found.devices.names is None:
+            for line in NOT_ASKED:
+                typer.echo(line, err=True)
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 
@@ -89,14 +111,19 @@ def exclusive_run(
                 atomic_write_json(evaluation, measured)
                 atomic_write_json(evaluation_file(LARGE), measured)  # what the model suggestion reads
             if not probe_only:
-                _show({"status": "READY", "endpoint": running.endpoint, "ready_seconds": running.ready_seconds,
+                planned = session.config.runtime.gpu_layers != 0
+                _show({"status": status_word(running.placement, planned_for_card=planned),
+                       "placement": running.placement.as_dict(), "endpoint": running.endpoint, "ready_seconds": running.ready_seconds,
                        "measurement": session.receipt["measurement"], "stop": "Ctrl+C"})
+                _say(running.placement)
                 try:
                     while session.alive():
                         time.sleep(1.0)
                 except KeyboardInterrupt:
                     pass
         _show(session.receipt)
+        if probe_only:
+            _say(running.placement)
         if not session.receipt["restored"]:
             raise typer.Exit(2)
     except ExclusiveError as exc:

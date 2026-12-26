@@ -39,7 +39,9 @@ pados model revoke <model_ref>
 - A measurement holds for one model file, one runtime version and one device. After a runtime update, measure again.
 - **Measuring from the page:** one at a time, and only while no other model work uses or waits for the GPU and no exclusive
   session runs; otherwise it is refused, not queued. Meanwhile other calls to a local model wait and may give up. **Cancel**
-  takes effect after the present answer. The measurement ends with the server; the page then says so and nothing of it is used.
+  takes effect after the present answer. The model is unloaded and loaded several times: do not use it with another program.
+  A short first look, and every later unloading, notices such use and ends the measurement at once
+  (`MODEL_USED_DURING_MEASUREMENT`). Use between two unloadings is not noticed. The measurement ends with the server; the page then says so and nothing of it is used.
   The page takes the model folder from the settings or from the running Ollama itself, and only the one whose manifest has the
   digest that Ollama reports; you cannot type one there. It takes no network folder from Ollama. For another folder, or to
   record a licence, use the command.
@@ -175,7 +177,8 @@ its receipt.
 
 **Which model gets a picture.** Only one that is known to look at pictures: Ollama lists it, or a llama.cpp server says that
 it loaded a projector file. For any other server or gateway nobody knows, and **Check whether it sees pictures** shows the
-model a picture with four made digits. It gets pictures only after it named them. A name proves nothing. This says that a model
+model a picture with four made digits. It gets pictures only after it named all four in order; a model that guesses has one chance
+in ten thousand. The name of a model proves nothing. This says that a model
 sees, not how well: PADOS does not measure the quality of answers about pictures.
 
 **In AI Chat** you attach a PNG or JPEG file from this computer or from the project folder, at most 4 for a question and 40 for a

@@ -8,7 +8,7 @@ release its models (``suspend`` is empty, ``unload_ollama`` is false):
   2. a measurement of any other model is refused while the session runs;
   3. it is measured and registered with the normal commands; the harness authorizes ONE synthetic project in this
      disposable runtime. That is a test fixture, never an owner's authorization;
-  4. chat and a governed call answer with it;
+  4. chat and a governed call answer with it, and the server's own log says that it ran where ``--expect`` and the page say;
   5. the session's process is killed: calls are refused, the page says NEEDS_RESTORE, ``restore`` cleans up;
   6. a second session needs no new measurement and is ended: the model is gone again.
 
@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,7 @@ import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
 CONTRACT = "pados.exclusive-chat-e2e.v1"
 PROVIDER = "exclusive-session"
 QUESTION = "What is the capital of France? Answer in one short sentence."
+PLACES = {"ON_CARD": "GPU", "PARTLY": "PARTLY_GPU", "PROCESSOR_ONLY": "CPU"}  # as the page names it
 MAX_MODEL_BYTES = 2 * 1024**3  # this script is for a small model; a large one needs the owner's own decision
 
 
@@ -56,6 +58,8 @@ class Exclusive:
     def __init__(self, ctx: identity.Context, browser: identity.Browser) -> None:
         self.ctx, self.browser = ctx, browser
         self.process: subprocess.Popen[str] | None = None
+        self.logs_before: dict[Path, int] = {}
+        self.servers: list[dict[str, Any]] = []  # each model server that was seen running
 
     def read(self, path: str = "") -> dict[str, Any]:
         return dict(self.browser.send("GET", f"/control/exclusive-inference{path}").body)
@@ -63,6 +67,7 @@ class Exclusive:
     def start(self, name: str) -> dict[str, Any]:
         """The command is taken from the page's own check, as a person would copy it."""
         check = self.read("/preflight")["check"]
+        self.logs_before = server_logs(self.ctx.env)
         arguments = str(check["command"]).split()[1:]
         with open(self.ctx.run.out / f"{name}.log", "w", encoding="utf-8") as log:
             self.process = subprocess.Popen([sys.executable, "-m", "pados.cli.main", *arguments], cwd=dogfood.WORK,
@@ -107,6 +112,54 @@ def measure_and_register(run: dogfood.Run, env: dict[str, str], model: str) -> s
     return str(result["measured"])
 
 
+def server_logs(env: dict[str, str]) -> dict[Path, int]:
+    return {path: path.stat().st_size for path in sorted((Path(env["PADOS_HOME"]) / "exclusive-inference").glob("pados-model*.log"))}
+
+
+def servers_own_words(env: dict[str, str], before: dict[Path, int]) -> dict[str, Any]:
+    """Where the model is, read by this script itself from what the server of this session printed, not from what PADOS
+    made of it. ``before``: the length of each log when the session began; an earlier session is no evidence."""
+    lines: list[str] = []
+    for path, size in server_logs(env).items():
+        seen = before.get(path, 0)
+        lines += path.read_bytes()[seen if size >= seen else 0:].decode("utf-8", "replace").splitlines()
+    # equal lines count once: a server may load twice, once to try
+    sizes = {(found[1], float(found[2])) for line in lines
+             if (found := re.search(r"\s(\S+) model buffer size =\s*([\d.]+) MiB", line))}
+    layers = [found for line in lines if (found := re.search(r"offloaded (\d+)/(\d+) layers to GPU", line))]
+    card = sum(size for name, size in sizes if not name.startswith("CPU") and not name.endswith("_Host"))
+    host = sum(size for _, size in sizes) - card
+    ran = None if not sizes else "CPU" if not card else "GPU" if layers and layers[-1][1] == layers[-1][2] else "PARTLY_GPU"
+    return {"ran_on": ran, "weights_on_card_mib": round(card), "weights_elsewhere_mib": round(host),
+            "layers": f"{layers[-1][1]}/{layers[-1][2]}" if layers else None}
+
+
+def place(run: dogfood.Run, env: dict[str, str], page: Exclusive, args: argparse.Namespace, name: str) -> None:
+    """The place of the model from the server of THIS session, for THIS model file, as expected and as the page says.
+    The use of the whole card is not evidence: it is the same when another program has the memory."""
+    said, record = servers_own_words(env, page.logs_before), json.loads(
+        (Path(env["PADOS_HOME"]) / "exclusive-inference" / "active.json").read_text(encoding="utf-8"))
+    shown = (page.read()["session"] or {}).get("placement") or {}
+    process = psutil.Process(record["server"]["pid"])
+    page.servers.append({"pid": process.pid, "created": process.create_time(), "session_id": record["session_id"]})
+    mine = Path(process.exe()).samefile(args.llama_server) and str(args.model) in process.cmdline()
+    run.record(f"the_model_ran_where_the_page_says_{name}", mine and said["ran_on"] == args.expect
+               and PLACES.get(str(shown.get("place"))) == args.expect, source="llama-server log", model=args.model.name,
+               pid=process.pid, observed_at=time.time(), expected=args.expect, page_says=shown, **said)
+
+
+def measured_memory(run: dogfood.Run, env: dict[str, str], model_ref: str, args: argparse.Namespace) -> None:
+    """The registered profile has only the model's own memory. What others hold on the card is recorded beside it."""
+    listed = json.loads(pados(env, "model", "list").stdout)["models"]
+    memory = next(item["memory"] for item in listed if item["model_ref"] == model_ref)
+    file_mib = args.model.stat().st_size / 2**20
+    wanted = memory["basis"] == "PROCESSOR_ONLY" if args.expect == "CPU" else (
+        memory["basis"] in {"OWN_MEMORY", "OWN_MEMORY_RANGE"} and memory["at_least_mib"] >= file_mib / 2)
+    # window, working memory and driver come on top of the file; a small model has no gigabytes of them
+    run.record("the_profile_has_only_the_memory_of_the_model", wanted and memory["mib"] <= 2 * file_mib + 2048,
+               memory=memory, file_mib=round(file_mib))
+
+
 def first_session(run: dogfood.Run, env: dict[str, str], page: Exclusive, chat: chat_run.Chat, args: argparse.Namespace) -> None:
     started = page.start("exclusive_first")
     run.record("the_command_of_the_page_starts_it", started["state"] == "RUNNING" and started["check"]["memory"]["fits"],
@@ -120,8 +173,9 @@ def first_session(run: dogfood.Run, env: dict[str, str], page: Exclusive, chat: 
     run.record("every_other_model_is_refused", other.returncode != 0 and "EXCLUSIVE_SESSION" in other.stdout + other.stderr,
                output=(other.stdout + other.stderr)[-300:])
     chat.model_ref = measure_and_register(run, env, args.model.name)
+    measured_memory(run, env, chat.model_ref, args)
     refused, answer = ask(chat, "Too early")
-    run.record("registered_is_not_authorized", refused == 409, http=refused, answer=answer)
+    run.record("registered_is_not_authorized", refused == 409 and code(answer) == "MODEL_NOT_AUTHORIZED", http=refused, answer=answer)
     summary.authorize_fixture(env, chat.model_ref, chat.project_id)
 
 
@@ -140,10 +194,35 @@ def answers(run: dogfood.Run, env: dict[str, str], chat: chat_run.Chat, name: st
         run.record(f"governed_call_answers_{name}", False, error=f"{type(exc).__name__}: {exc}")
 
 
+def code(answer: Any) -> str | None:
+    return (answer.get("error") or {}).get("code") if isinstance(answer, dict) else None
+
+
+def restored(run: dogfood.Run, page: Exclusive, name: str, server: str, *arguments: str) -> None:
+    """``restore`` must name the session that ran and say what became of its server; doing nothing also exits with 0."""
+    ran = page.servers[-1]
+    done = pados(page.ctx.env, "exclusive", "restore", *arguments)
+    try:
+        said = json.loads(done.stdout)
+    except ValueError:
+        said = {}
+    run.record(name, done.returncode == 0 and said.get("status") == "RESTORED" and said.get("session_id") == ran["session_id"]
+               and said.get("server") == server and not process_start_is(ran), expected_server=server, ran=ran, said=said,
+               error=done.stderr[-300:])
+
+
+def process_start_is(ran: dict[str, Any]) -> bool:
+    """Whether exactly that server still runs; Windows gives a number to another program again."""
+    try:
+        return abs(psutil.Process(ran["pid"]).create_time() - ran["created"]) < 0.01
+    except psutil.NoSuchProcess:
+        return False
+
+
 def gone(run: dogfood.Run, page: Exclusive, chat: chat_run.Chat, name: str, state: str) -> None:
     shown = page.read()
     status, answer = ask(chat, name)
-    run.record(name, shown["state"] == state and status in {409, 503} and not chat.usable(), state=shown["state"], http=status,
+    run.record(name, shown["state"] == state and status == 409 and code(answer) == "MODEL_NOT_OFFERED" and not chat.usable(), state=shown["state"], http=status,
                answer=answer, last_receipt=shown["last_receipt"])
 
 
@@ -174,15 +253,15 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         chat = chat_run.Chat(browser, args.api_port, project_id, "")
         first_session(run, env, page, chat, args)
         answers(run, env, chat, "first")
+        place(run, env, page, args, "first")
         page.kill()
         gone(run, page, chat, "a_crash_refuses_every_call", "NEEDS_RESTORE")
-        restored = pados(env, "exclusive", "restore")
-        run.record("restore_after_the_crash", restored.returncode == 0, output=restored.stdout[-400:], error=restored.stderr[-300:])
+        restored(run, page, "restore_after_the_crash", "ALREADY_GONE" if os.name == "nt" else "STOPPED")
         gone(run, page, chat, "after_restore_the_model_is_gone", "IDLE")
         run.record("a_second_session_starts", page.start("exclusive_second")["state"] == "RUNNING")
         answers(run, env, chat, "second_without_new_measurement")
-        ended = pados(env, "exclusive", "restore", "--force")
-        run.record("the_session_is_ended", ended.returncode == 0, output=ended.stdout[-400:], error=ended.stderr[-300:])
+        place(run, env, page, args, "second")
+        restored(run, page, "the_session_is_ended", "STOPPED", "--force")
         gone(run, page, chat, "after_the_end_the_model_is_gone", "IDLE")
     finally:
         page.kill()
@@ -191,7 +270,8 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
     own = {os.getpid(), *(item.pid for item in psutil.Process().parents())}  # this flow has the model among its own options
     left = [item.pid for item in psutil.process_iter(["exe", "cmdline"])
             if item.pid not in own and str(args.model) in (item.info["cmdline"] or [])]
-    run.record("no_model_server_is_left", not left, processes=left)
+    run.record("no_model_server_is_left", len(page.servers) == 2 and not left and not any(map(process_start_is, page.servers)),
+               servers_seen_running=page.servers, processes=left)
     product.leak_scan(ctx)
 
 
@@ -200,6 +280,8 @@ def arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True, help="a small GGUF file (at most 2 GiB)")
     parser.add_argument("--llama-server", type=Path, required=True)
+    parser.add_argument("--expect", choices=("GPU", "PARTLY_GPU", "CPU"), required=True,
+                        help="where the model must run; the run fails when the server says something else")
     parser.add_argument("--other-model", default="qwen3:8b", help="an Ollama model; it is only refused, never loaded")
     parser.add_argument("--pg-bin", type=Path, required=True, help="PostgreSQL bin dir: start a private loopback cluster")
     parser.add_argument("--pg-host", default="127.0.0.1")

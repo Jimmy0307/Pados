@@ -19,16 +19,21 @@ import psutil  # type: ignore[import-untyped]
 
 from pados.compute_node.backends import BackendError, LlamaCppServerBackend
 from pados.execution.windows_job import ContainmentError, EndsWithParent
-from pados.exclusive_inference import control, inventory, model_files
+from pados.exclusive_inference import control, inventory, model_files, placement
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, program_key
 from pados.operability.logfiles import LogPolicy, SegmentWriter, pump
 from pados.runtime_plane.process_start import process_start
 
 _CREATE_SUSPENDED = 0x4
 _LOG_BYTES, _LOG_FILES = 10 * 1024 * 1024, 5  # of the model runtime, over all sessions
+_LOG_LAG_SECONDS = 3.0
+NEEDS_THE_CARD = "MODEL_NEEDS_THE_CARD"
 RECEIPT_SCHEMA = "pados.exclusive-inference.receipt.v1"
 _SERVER_ENV = ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "HOME", "USERPROFILE", "LD_LIBRARY_PATH",
-               "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")  # no API key or token of this session is passed on
+               "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+               # The CUDA driver keeps its compiled programs below it. Without it each start compiles them again: a minute, and
+               # calls that fail meanwhile. On Linux it uses HOME.
+               "APPDATA")  # no API key or token of this session is passed on
 _PROBE_PROMPT = "Answer with one short paragraph: why must a scheduler release a lease when its owner stops?"
 
 
@@ -40,12 +45,15 @@ class Plan:
     before: inventory.Resources
     refusals: tuple[str, ...]
     memory: model_files.MemoryEstimate | None = None
+    devices: placement.Devices = placement.Devices(None)
 
     def as_dict(self) -> dict[str, Any]:
         return {"plan_id": self.plan_id, "ready": not self.refusals, "refusals": list(self.refusals),
                 "resources": self.before.as_dict(),
                 # Before anything is paused: a model that does not fit now may fit after the pause, which is checked.
                 "memory": self.memory.as_dict() if self.memory is not None else None,
+                # What the server program answered; null: nobody asked it yet, so the part on the GPU is only an assumption.
+                "devices": self.devices.as_dict(),
                 "will_pause": [{"pid": item.pid, "name": item.name, "rss_mib": item.rss_mib} for item in self.pause],
                 "competitors": [{"pid": item.pid, "name": item.name, "rss_mib": item.rss_mib, "uses_gpu": item.uses_gpu,
                                  "ai_runtime": item.ai_runtime, "protection": item.protection}
@@ -66,14 +74,31 @@ def plan(config: ExclusiveConfig, store: control.StateStore,
     if not Path(config.runtime.executable).is_file():
         refusals.append("RUNTIME_NOT_FOUND")
     now, memory = inventory.resources(), None
+    devices = placement.remembered(store.directory, Path(config.runtime.executable))
     try:
-        memory = model_files.estimate(config, model_files.model_parts(Path(config.runtime.model)), now)
+        memory = model_files.estimate(config, model_files.model_parts(Path(config.runtime.model)), now,
+                                      on_card=devices.names != ())
     except ExclusiveError as exc:
         refusals.append(exc.code)
     bound = {"config": config.model_dump(mode="json"),
              "pause": sorted({program_key(item.executable or "") for item in targets})}
     digest = hashlib.sha256(json.dumps(bound, sort_keys=True).encode("utf-8")).hexdigest()[:16]
-    return Plan(digest, targets, inventory.competitors(found), now, tuple(refusals), memory)
+    return Plan(digest, targets, inventory.competitors(found), now, tuple(refusals), memory, devices)
+
+
+def server_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key.upper() in _SERVER_ENV}
+
+
+def ask_server(config: ExclusiveConfig, store: control.StateStore) -> placement.Devices:
+    """Start the configured server program once with ``--list-devices``: at a start, or when a person asks for it at the
+    terminal. Never for a page and never just to show a plan."""
+    executable = Path(config.runtime.executable)
+    if config.runtime.gpu_layers == 0 or not executable.is_file():
+        return placement.Devices(None)
+    found = placement.ask_devices(executable, server_environment())
+    placement.remember(store.directory, executable, found)
+    return found
 
 
 def _unload_ollama(config: ExclusiveConfig) -> list[str]:
@@ -128,6 +153,7 @@ class RunningModel:
     endpoint: str
     model_path: str
     ready_seconds: float
+    placement: placement.Placement = placement.Placement(placement.UNKNOWN, placement.NOT_SAID)
 
 
 class ExclusiveSession:
@@ -144,6 +170,9 @@ class ExclusiveSession:
         self._state: control.SessionState | None = None
         self._server: subprocess.Popen[bytes] | None = None
         self._job: EndsWithParent | None = None
+        self._devices = placement.Devices(None)
+        self._free: inventory.Resources | None = None  # just before the load
+        self._log = placement.LoadLog()
 
     def __enter__(self) -> RunningModel:
         planned = plan(self.config, self.store)
@@ -180,11 +209,45 @@ class ExclusiveSession:
         if self.config.min_free_vram_mib and (now.vram_free_mib or 0) < self.config.min_free_vram_mib:
             raise ExclusiveError("INSUFFICIENT_VRAM")
         parts = model_files.model_parts(Path(self.config.runtime.model))
-        memory = model_files.estimate(self.config, parts, now)
+        self._devices = ask_server(self.config, self.store)
+        self.receipt["devices"] = self._devices.as_dict()
+        memory = model_files.estimate(self.config, parts, now, on_card=self._devices.names != ())
         self.receipt["memory_estimate"] = memory.as_dict()
+        if self._devices.names == () and self._needs_the_card(parts, now):
+            raise ExclusiveError(NEEDS_THE_CARD)
         if not memory.fits and not self.config.accept_paging:
             raise ExclusiveError("MODEL_DOES_NOT_FIT")
         self.receipt["manifest_digest"] = model_files.verify_identity(self.config)
+
+    def _needs_the_card(self, parts: tuple[Path, ...], now: inventory.Resources) -> bool:
+        """Planned for the card of this computer, and too large for the free main memory without it. ``accept_paging`` was said
+        for a model with the card; without it the whole model would come from the disk."""
+        if self.config.runtime.gpu_layers == 0 or now.vram_total_mib is None \
+                or model_files.estimate(self.config, parts, now, on_card=False).fits:
+            return False
+        return self.config.accept_paging or model_files.estimate(self.config, parts, now).fits
+
+    def _placed(self) -> placement.Placement:
+        """What the server's own log says, with what the card shows. The log can be a moment behind the server."""
+        runtime, until = self.config.runtime, time.monotonic() + _LOG_LAG_SECONDS
+        last: placement.Placement | None = None
+        while True:
+            found = self._log.placement(wanted=runtime.gpu_layers != 0, devices=self._devices,
+                                        moe_on_host=bool(runtime.cpu_moe_layers))
+            if (found.card_mib is not None and found == last) or time.monotonic() > until:
+                break  # twice the same: nothing more is on its way
+            last = found
+            time.sleep(0.2)
+        before, after = self._free, inventory.resources()
+        growth = None if before is None or before.vram_used_mib is None or after.vram_used_mib is None \
+            else after.vram_used_mib - before.vram_used_mib
+        projector = 0 if runtime.projector is None else -(-Path(runtime.projector).stat().st_size // 2**20)
+        found = replace(found, card_growth_mib=growth, projector_mib=projector)
+        self.receipt["placement"] = found.as_dict()
+        if found.place == placement.PROCESSOR_ONLY and before is not None \
+                and self._needs_the_card(model_files.model_parts(Path(runtime.model)), before):
+            raise ExclusiveError(NEEDS_THE_CARD)
+        return found
 
     def _start(self) -> RunningModel:
         assert self._state is not None
@@ -193,7 +256,9 @@ class ExclusiveSession:
         backend = LlamaCppServerBackend("exclusive", endpoint)
         if backend.health():
             raise ExclusiveError("PORT_IN_USE")
-        env = {key: value for key, value in os.environ.items() if key.upper() in _SERVER_ENV}
+        env = server_environment()
+        env = placement.with_extra(env, {**self._devices.extra, **placement.log_detail(Path(runtime.executable), env)})
+        self._free = inventory.resources()
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if os.name == "nt":  # started suspended, so it cannot run before it is bound to this process's life
             flags |= _CREATE_SUSPENDED
@@ -208,7 +273,8 @@ class ExclusiveSession:
         except (OSError, ContainmentError):
             raise ExclusiveError("RUNTIME_START_FAILED") from None
         if self._server.stdout is not None:  # bounded, redacted: the runtime decides how much it prints
-            pump(self._server.stdout, SegmentWriter("model", LogPolicy(self.store.directory, _LOG_BYTES, _LOG_FILES)))
+            pump(self._server.stdout, SegmentWriter("model", LogPolicy(self.store.directory, _LOG_BYTES, _LOG_FILES)),
+                 self._log.line)
         self._state = self.store.save(replace(
             self._state, server_pid=self._server.pid, server_created=process_start(psutil.Process(self._server.pid))))
         while not backend.health():
@@ -219,8 +285,11 @@ class ExclusiveSession:
             time.sleep(0.5)
         if not inventory.listens(psutil.Process(self._server.pid), runtime.port):
             raise ExclusiveError("RUNTIME_PORT_TAKEN_BY_ANOTHER_PROGRAM")
-        self._state = self.store.save(replace(self._state, served=self._verify(backend, endpoint)))
-        return RunningModel(endpoint, runtime.model, round(time.monotonic() - started, 2))
+        ready = round(time.monotonic() - started, 2)
+        served = replace(self._verify(backend, endpoint), placement=self._placed())
+        self._state = self.store.save(replace(self._state, served=served))
+        assert served.placement is not None
+        return RunningModel(endpoint, runtime.model, ready, served.placement)
 
     def _end_server(self) -> bool:
         """End our own child even if its pid was never recorded."""

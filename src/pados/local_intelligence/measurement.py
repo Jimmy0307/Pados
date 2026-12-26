@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pados.capability.model import Distribution, LicenseInfo
 from pados.compute_node.artifact_identity import LocalArtifactIdentity
@@ -34,12 +35,14 @@ from pados.local_intelligence.benchmark import (
     OllamaClient,
     PinnedArtifact,
     ResourceSampler,
+    gpu_compute_apps,
     identity_refusal,
     normalize_digest,
 )
 from pados.local_intelligence.capture import capture
 from pados.local_intelligence.declared_identity import DECLARED_FAMILIES, declare_identity, declared_layer
 from pados.local_intelligence.measure_client import BENCHMARK_CONTEXT, FixedWindowClient
+from pados.local_intelligence.memory_phase import ModelMemory, of_a_process
 from pados.local_intelligence.profile_builder import PinnedIdentity, build_capability_profile, load_evidence, sha256_file
 from pados.local_intelligence.runtimes import RuntimeDescriptor, RuntimeEndpoint, RuntimeHealth, describe_runtime
 from pados.resources.capability_profile import ModelCapabilityProfile
@@ -166,6 +169,21 @@ def _client(target: MeasurementTarget, identity: Identity) -> OllamaClient:
                              credential=target.credential)
 
 
+def _held_memory(target: MeasurementTarget) -> ModelMemory | None:
+    """For a server that keeps its model: what the exclusive session that started it saw, or the driver's figure for the
+    program. None for Ollama, where loading and unloading shows it."""
+    if target.endpoint.runtime_type == "ollama":
+        return None
+    from pados.exclusive_inference.live import running_model
+    from pados.exclusive_inference.placement import own_memory
+    from pados.providers.selection import record_endpoint
+
+    served = running_model()
+    if served is not None and record_endpoint(served.endpoint) == record_endpoint(target.endpoint.endpoint):
+        return own_memory(served.placement, BENCHMARK_CONTEXT)
+    return of_a_process(BENCHMARK_CONTEXT, urlsplit(target.endpoint.endpoint).port or 0, gpu_compute_apps)
+
+
 def _blobs(target: MeasurementTarget, identity: Identity) -> dict[str, dict[str, int | None]]:
     """The size of each layer's file now. A native file was read in full to identify it, so its size is that one."""
     if target.endpoint.runtime_type != "ollama":
@@ -202,12 +220,12 @@ def _seal(out: Path) -> str:
 def code_identity() -> tuple[str, str]:
     """The installed PADOS version and the digest of the measuring code: an installation has no Git commit."""
     here = Path(__file__).resolve().parent
-    names = ("benchmark.py", "bench_summary.py", "measure_client.py", "measurement.py", "profile_builder.py")
+    names = ("benchmark.py", "bench_summary.py", "memory_basis.py", "memory_phase.py", "measure_client.py", "measurement.py", "profile_builder.py")
     return f"pados-{package_version('pados')}", canonical_hash({name: sha256_file(here / name) for name in names})
 
 
 def _benchmark(target: MeasurementTarget, identity: Identity, out: Path, log: Callable[[str], None],
-               checkpoint: Callable[[], None]) -> None:
+               checkpoint: Callable[[], None], memory: ModelMemory | None) -> None:
     raw = out / "BENCHMARK_RAW.jsonl"
 
     def record(entry: dict[str, object]) -> None:
@@ -220,7 +238,8 @@ def _benchmark(target: MeasurementTarget, identity: Identity, out: Path, log: Ca
             "observed_manifest_digest": identity.digest, "local_manifest_sha256": manifest,
             "pinned_layers": [digest for digest, _ in identity.layers]})
     names = ("ollama",) if target.endpoint.runtime_type == "ollama" else ("llama-server",)
-    BenchmarkRunner(client=_client(target, identity), model=target.model, record=record, log=log,
+    BenchmarkRunner(client=_client(target, identity), model=target.model, record=record, log=log, needs_memory=True,
+                    own_memory=None if memory is None else lambda _: memory,
                     sampler_factory=lambda: ResourceSampler(process_names=names)).run_all()
     _write(out / "BENCHMARK_SUMMARY.json", summarize(load(raw)))
 
@@ -248,11 +267,14 @@ def measure(target: MeasurementTarget, out: Path, *, spdx: str = UNKNOWN_LICENSE
     answer; an exception of its own kind raised there ends the run."""
     identity = identify(target)
     license_info = _license(spdx, identity.version)  # a wrong SPDX name must not cost a whole run
+    memory = _held_memory(target)
+    if memory is not None and memory.refusal is not None:  # known now, not after minutes of work
+        raise BenchmarkRefused(memory.refusal)
     out.mkdir(parents=True, exist_ok=False)
     (out / "logs").mkdir()
     blobs = _blobs(target, identity)
     _capture(target, out, "before")
-    _benchmark(target, identity, out, log, checkpoint)
+    _benchmark(target, identity, out, log, checkpoint, memory)
     _capture(target, out, "after")
     if identify(target) != identity:
         raise BenchmarkRefused("RUNTIME_CHANGED_DURING_MEASUREMENT")

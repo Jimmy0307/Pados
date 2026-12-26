@@ -41,7 +41,7 @@ from pados.runtime_plane.reservations import EXCLUSIVE_ACTIVE, QUEUE_FULL, QUEUE
 
 SCHEMA = "pados.model-measurement-run.v1"
 RUNNING, DONE, CANCELLED, FAILED, INTERRUPTED = "RUNNING", "DONE", "CANCELLED", "FAILED", "INTERRUPTED"
-PHASES = ("latency", "quality", "context", "determinism", "concurrency", "timeout", "reload")
+PHASES = ("latency", "quality", "context", "memory", "determinism", "concurrency", "timeout", "reload")
 READ_ATTEMPTS = 5
 WAIT_SECONDS = 0.5  # the GPU is free now or the person is told; a measurement never waits in the queue
 MAX_NAMED = 20

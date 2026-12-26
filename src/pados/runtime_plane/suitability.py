@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from pados.local_intelligence.memory_basis import OWN, memory_basis, on_processor
 from pados.resources.capability_profile import MeasuredCapability, ModelCapabilityProfile
 
 
@@ -24,6 +25,7 @@ class Suitability:
     resident: bool
     first_token_seconds: float | None
     name: tuple[str, str]
+    memory_basis: str = OWN  # what kind of number the measured memory is
 
     @property
     def order(self) -> tuple[bool, float, bool, float, tuple[str, str]]:
@@ -45,7 +47,7 @@ def success_floor(profile: ModelCapabilityProfile, needed: Iterable[MeasuredCapa
 def suitability(profile: ModelCapabilityProfile, needed: Iterable[MeasuredCapability], *, provider_id: str,
                 resident: bool, free_gpu_mib: int | None) -> Suitability:
     need = max(profile.footprint.gpu_memory_mib, profile.footprint.resident_size_mib)
-    return Suitability(fits_gpu=free_gpu_mib is not None and need <= free_gpu_mib,
+    return Suitability(fits_gpu=not on_processor(profile) and free_gpu_mib is not None and need <= free_gpu_mib,
                        success_floor=success_floor(profile, needed), resident=resident,
                        first_token_seconds=profile.observation(MeasuredCapability.WARM_LATENCY).stat("p90"),
-                       name=(provider_id, profile.artifact.model_ref))
+                       name=(provider_id, profile.artifact.model_ref), memory_basis=memory_basis(profile))

@@ -1161,13 +1161,16 @@ _install_operator_error_boundaries()
 
 @storage_app.command("report")
 def storage_report_command(
-    runtime_root: Annotated[Path, typer.Option("--runtime-root", help="PADOS runtime directory.")] = Path("runtime"),
+    runtime_root: Annotated[Path | None, typer.Option(
+        "--runtime-root", help="Another runtime directory, with its own logs. Default: the one of the settings.")] = None,
     database: Annotated[bool, typer.Option("--database", help="Also account operational DB tables.")] = False,
     json_output: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Storage by category with an eligible_for_purge ESTIMATE. Never deletes anything."""
     from pados.config import lane_settings
+    from pados.control.resource_summary import runtime_root as configured_root
     from pados.lifecycle.accounting import storage_report
+    from pados.operability.log_settings import log_policy
     from pados.state_proof.service import build_proof_engine
 
     settings = get_settings()
@@ -1180,7 +1183,8 @@ def storage_report_command(
 
         loaded = load_config(settings.herdr_config)
         herdr_root = loaded.store_root if isinstance(loaded, HerdrConfig) else None
-    report = storage_report(settings, runtime_root=runtime_root.resolve(), engine=engine, include_database=database,
+    log_root = log_policy(settings).directory if runtime_root is None else None
+    report = storage_report(settings, runtime_root=(runtime_root or configured_root(settings)).resolve(), log_root=log_root, engine=engine, include_database=database,
                             herdr_root=herdr_root)
     if json_output:
         typer.echo(json.dumps(report, indent=2, sort_keys=True, default=str))

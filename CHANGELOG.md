@@ -4,6 +4,34 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### Where a local model runs, and its memory
+
+- **Fixed:** Exclusive Inference Mode could run a model on the processor while its check promised the graphics card, and said nothing. It now asks
+  the server program for its devices before the start, reads after the load where the model is, and shows "graphics card", "partly" or
+  "processor only" with the reason and what to do. A model that needs the card and does not get it is refused (`MODEL_NEEDS_THE_CARD`).
+- **Fixed:** the `llama-server` that comes with Ollama found no graphics card when PADOS started it. PADOS now shows it the CUDA files in its own folder,
+  and lets the driver find its cache; without it each start on the card took a minute longer and first questions failed.
+- **Fixed:** a measurement took the memory of the whole graphics card as the memory of the model. The same model got 5455, 6361 and 4294 MiB, and could
+  be refused although it fits. A measurement now loads and unloads the model and books only the difference, says when other programs
+  moved it, and stores nothing when it cannot be told apart. A model on the processor gets a measurement that says so.
+- **Measure again:** every measurement made before this version can contain the memory of other programs, or call a model on the processor a model on the
+  card. It stays valid. The Models page and `pados model list` mark it and give the command.
+- **Changed:** a llama.cpp or vLLM server on Windows that PADOS did not start in Exclusive Inference Mode can no longer be measured, because nothing says
+  how much memory its model has (`GPU_MEMORY_NOT_ATTRIBUTABLE`).
+- **Changed:** a measurement takes a short first look and ends at once, not after minutes, when another program uses the model
+  (`MODEL_USED_DURING_MEASUREMENT`) or the memory of the card moves too much.
+- **Changed:** `pados exclusive plan` starts nothing. `--ask-server` starts the configured server program for a moment and asks for its devices.
+- **Fixed:** the model suggestion could say "not loaded" for up to 15 seconds after a model was loaded.
+
+- **Fixed:** measuring a model that the runtime cannot load, for example because the memory is too small, ended with a program error at the terminal and
+  with "does not answer" on the page. It now says that the model could not be loaded, and what to do.
+- **Fixed:** the check whether a model sees pictures could fail a model that sees well: the zero had a stroke inside, and `qwen3-vl:2b-instruct` read
+  it as a nine in 20 of 100 pictures. If a model failed this check before, press **Check whether it sees pictures** again.
+- **Fixed:** an installation showed "This folder was not measured" for its logs. The page and `pados storage report` now look in the folder that PADOS
+  writes to and cleans up. `--runtime-root` still names another folder.
+- **Fixed:** a plan that has no step because no model is ready said only that there is no open task to run. It now gives the real reason and the next step.
+- **Fixed:** the suggestion of a model said "measured for this kind of work" and below it that nothing is known about it.
+
 ### Pages without text
 
 - **New:** the import of a PDF or a scan names the pages on which no text was found, for example "No text found on 2 pages: 3, 7". The details of

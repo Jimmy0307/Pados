@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import platform
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +34,7 @@ from pados.exclusive_inference.live import LARGE, SMALL, evaluation_file
 from pados.exclusive_inference.tiers import Advice, Tier, Work, advise
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.providers.execution_binding import MODEL_CATALOG_STORE_INVALID, ExecutionBindingRefused, refuse
+from pados.providers.selection import look_again
 from pados.providers.setup import GATEWAY_KIND
 from pados.resources.capability_profile import CapabilityFloor, CapabilityRequirement, MeasuredCapability
 from pados.resources.hardware import (
@@ -50,6 +51,7 @@ from pados.resources.models import ModelCatalog, ModelRole
 from pados.resources.planning import PlanningTask, ResourcePlan, ResourcePlanner
 from pados.runtime_plane.plan import CallPlan, ModelPlanner
 
+NOW_SECONDS = 2.0  # "loaded" and "free" are said about now; the calls themselves share an observation for longer
 SAFETY = 0.9  # as in the prompt: the count of a text's tokens is an estimate
 _THIS = "this-computer"
 
@@ -119,6 +121,14 @@ def tier_advice(kind: Kind, *, interactive: bool) -> Advice:
         return Advice(Tier.ESCALATION_REQUEST, "EVALUATION_UNREADABLE")
 
 
+def _beside(advice: Advice, considered: Sequence[Mapping[str, Any]]) -> Advice:
+    """The quality tasks compare the small model with the large one of the exclusive mode. That nobody ran them does not mean
+    that nothing is known: a model of this list can be measured for this kind of work by its own measurement."""
+    if advice.reason == "NO_MEASURED_LOCAL_MODEL" and any(row["success_floor"] is not None for row in considered):
+        return Advice(Tier.SMALL_MODEL, "MEASURED_NOT_COMPARED")
+    return advice
+
+
 def _reasons(plan: CallPlan, floor: float | None, places: frozenset[AcceleratorRuntime | None], needed: int,
              room: int) -> list[str]:
     assert plan.bound is not None
@@ -144,6 +154,7 @@ class ModelSuggester:
 
     def suggest(self, *, project_id: str, classification: DataClassification, task: str, context_tokens: int,
                 interactive: bool = True) -> dict[str, Any]:
+        look_again(NOW_SECONDS)
         kind, now = KINDS[task], self._observe()
         plan = resource_plan(_catalog(self.settings), kind, classification, now, self._clock())
         rows, refused = [], []
@@ -164,11 +175,12 @@ class ModelSuggester:
             room = int(found.context_window * SAFETY) - found.max_output_tokens
             rows.append((context_tokens > room or place.success_floor is None, place.order, {
                 **name, "success_floor": place.success_floor, "first_token_seconds": place.first_token_seconds,
-                "loaded": place.resident, "fits_free_memory": bool(places), "context_room": room,
+                "loaded": place.resident, "fits_free_memory": bool(places), "context_room": room, "memory_basis": place.memory_basis,
                 "reasons": _reasons(found, place.success_floor, places, context_tokens, room),
                 "resource_reasons": _resource_reasons(plan, candidate.model_ref)}))
         ordered = sorted(rows, key=lambda row: row[:2])
         best = ordered[0][2] if ordered and not ordered[0][0] else None
-        return {"task": task, "context_tokens": context_tokens, "suggested": best, "considered": [row[2] for row in ordered],
+        considered = [row[2] for row in ordered]
+        return {"task": task, "context_tokens": context_tokens, "suggested": best, "considered": considered,
                 "refused": refused, "resources": now.as_dict(), "resource_plan": plan.plan_hash, "authority": "NONE",
-                "advice": asdict(tier_advice(kind, interactive=interactive))}
+                "advice": asdict(_beside(tier_advice(kind, interactive=interactive), considered))}

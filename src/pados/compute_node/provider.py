@@ -70,6 +70,7 @@ from pados.enterprise import observability
 from pados.enterprise.classification import DataClassification, lowest
 from pados.enterprise.compute import Locality, ProviderCapabilityProfile
 from pados.enterprise.secrets import SecretBoundary, SecretResolver
+from pados.local_intelligence.memory_basis import headroom_of
 from pados.resources.capability_profile import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
     CapabilityRequirement,
@@ -222,7 +223,7 @@ class LocalInferenceProvider:
             if binding.profile_id != profile.profile_id or binding.manifest_digest != digest:
                 return "LIVE_BINDING_MISMATCH", None
             assessment = assess(profile, requirement, runtime_state=binding.runtime_state,
-                                device_state=binding.device_state, headroom=binding.headroom)
+                                device_state=binding.device_state, headroom=headroom_of(profile, binding.headroom))
             reasons = tuple(dict.fromkeys((*assessment.reasons, *binding.reasons)))
             if not assessment.eligible(requirement):
                 return "MEASURED_INELIGIBLE:" + ",".join(reasons)[:200], None

@@ -35,6 +35,7 @@ from pados.exclusive_inference.live import running_model
 from pados.identity.person import NotConfirmed, confirmed
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.declared_identity import OWNER_DECLARED, identity_basis
+from pados.local_intelligence.memory_basis import memory_view
 from pados.providers.setup import NATIVE_KIND, ProvidersSetupStore, SetupError
 from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.models import ModelCatalog, ModelRuntimeProfile, profile_from_capability
@@ -213,6 +214,7 @@ def model_list() -> None:
         granted = _grants(settings)
         _show({"models": [{
             "model_ref": item.artifact.model_ref, "profile_id": item.profile_id, "runtime_version": item.binding.runtime_version,
+            "memory": memory_view(item),
             "authorized_projects": granted.get(item.artifact.model_ref, [])} for item in measured],
             "authorized_without_measurement": sorted(granted.keys() - {item.artifact.model_ref for item in measured}),
             "add_to_env": _missing_settings(settings)})

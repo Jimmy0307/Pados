@@ -12,10 +12,12 @@ import pytest
 from fake_ollama import FakeOllama
 from typer.testing import CliRunner
 
+from pados.capability.model import Distribution, LicenseInfo
 from pados.cli import model, model_measure
 from pados.config import Settings
-from pados.local_intelligence import measurement
+from pados.local_intelligence import measurement, memory_phase
 from pados.local_intelligence.benchmark import BenchmarkRefused, ResourceSampler
+from pados.local_intelligence.memory_basis import ON_PROCESSOR, OWN, memory_basis
 from pados.local_intelligence.measurement import (
     REPORT_FILE,
     MeasurementTarget,
@@ -23,6 +25,9 @@ from pados.local_intelligence.measurement import (
     ollama_manifest_path,
 )
 from pados.local_intelligence.runtimes import RuntimeEndpoint
+from pados.resources.capability_profile import ModelCapabilityProfile
+from pados.resources.hardware import AcceleratorRuntime
+from pados.resources.models import profile_from_capability
 from pados.runtime_plane.models import measurements_dir, reports
 from tests.runtime_plane.fake_runtime import FakeRuntime
 
@@ -32,13 +37,16 @@ CLI = CliRunner()
 class QuietSampler(ResourceSampler):
     """No GPU query: the numbers are not under test and one query costs a process start."""
 
-    used = 7000
+    used = 7000  # with the model; 0: there is no reading of the card
+    others = 600  # what other programs hold all the time
+    runtime: FakeOllama | None = None
 
     def __init__(self, **_: Any) -> None:
         super().__init__(interval=0.05)
 
     def sample(self) -> dict[str, Any]:
-        gpu = {"gpu_mem_used_mib": self.used, "gpu_util_pct": 90} if self.used else {"gpu_unavailable": True}
+        held = self.used if self.runtime is None or self.runtime.loaded else self.others
+        gpu = {"gpu_mem_used_mib": held, "gpu_util_pct": 90} if self.used else {"gpu_unavailable": True}
         return {"t": 0.0, **gpu, "cpu_pct": 1.0, "runtime_rss_mib": 0, "sys_available_mib": 4000}
 
 
@@ -64,6 +72,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Set
     monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "pados.env"))
     monkeypatch.setattr(measurement, "ResourceSampler", QuietSampler)
     with FakeOllama(present=True, digest_hex=digest) as runtime:
+        monkeypatch.setattr(QuietSampler, "runtime", runtime)
         settings = Settings(_env_file=None, PADOS_MODEL_CATALOG=str(tmp_path / "local" / "catalog.json"),
                             PADOS_COMPUTE_NODES_CONFIG=str(tmp_path / "local" / "nodes.json"),
                             PADOS_PROVIDERS_SETUP=str(tmp_path / "local" / "providers.json"), OLLAMA_BASE_URL=runtime.url)
@@ -93,6 +102,70 @@ def test_without_a_gpu_reading_nothing_claims_that_the_model_fits(world: Any, mo
     monkeypatch.setattr(QuietSampler, "used", 0)
     assert "REFUSED GPU_MEMORY_NOT_MEASURED" in measure(models).output
     assert reports(settings) == []
+
+
+def _profile(settings: Settings) -> ModelCapabilityProfile:
+    (report,) = reports(settings)
+    document = json.loads(Path(report["path"]).expanduser().read_text(encoding="utf-8"))
+    return ModelCapabilityProfile.model_validate(document["profile"])
+
+
+def test_the_memory_of_other_programs_is_not_booked_on_the_model(world: Any) -> None:
+    settings, _, models = world
+    assert measure(models).exit_code == 0
+    profile = _profile(settings)
+    assert profile.footprint.gpu_memory_mib == 7000 - 600 and memory_basis(profile) == OWN
+    assert profile.binding.accelerator is AcceleratorRuntime.CUDA
+
+
+def test_a_card_that_only_others_use_is_refused_with_the_reason(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, _, models = world
+    monkeypatch.setattr(QuietSampler, "others", 7000)  # the same with the model and without it
+    monkeypatch.setattr(memory_phase, "SETTLE_STEP", 0.01)
+    said = measure(models).output
+    assert "REFUSED GPU_MEMORY_BASE_MOVED" in said and "Close programs" in said and "請關閉" in said
+    assert reports(settings) == []
+
+
+def _answers(runtime: FakeOllama) -> int:
+    return sum(1 for item in runtime.requests if item["body"].get("messages"))
+
+
+def test_a_model_that_others_use_ends_the_measurement_at_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, runtime, models = world
+    monkeypatch.setattr(memory_phase, "SETTLE_SECONDS", 0.5)
+    runtime.used_by_others = True
+    said = measure(models).output
+    assert "REFUSED MODEL_USED_DURING_MEASUREMENT" in said and "Do not use" in said and "請勿使用" in said
+    assert _answers(runtime) == 0 and reports(settings) == []
+
+
+def test_a_model_that_can_not_be_loaded_is_said_at_once(world: Any) -> None:
+    settings, runtime, models = world
+    runtime.load_fails = True
+    done = measure(models)
+    assert done.exit_code == 1 and "REFUSED MODEL_COULD_NOT_BE_LOADED" in done.output
+    assert "smaller model" in done.output and "較小的模型" in done.output
+    assert _answers(runtime) == 1 and reports(settings) == []
+
+
+def test_a_card_that_moves_ends_the_measurement_before_the_long_tasks(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, runtime, models = world
+    monkeypatch.setattr(QuietSampler, "others", 7000)
+    monkeypatch.setattr(memory_phase, "SETTLE_STEP", 0.01)
+    assert "REFUSED GPU_MEMORY_BASE_MOVED" in measure(models).output
+    assert _answers(runtime) <= memory_phase.CYCLES
+
+
+def test_a_model_on_the_processor_gets_a_profile_that_says_so(world: Any) -> None:
+    settings, runtime, models = world
+    runtime.size_vram = 0
+    assert measure(models).exit_code == 0
+    profile = _profile(settings)
+    assert profile.binding.accelerator is AcceleratorRuntime.CPU and memory_basis(profile) == ON_PROCESSOR
+    assert profile.footprint.gpu_memory_mib == 0 and profile.footprint.resident_size_mib == 6104
+    described = profile_from_capability(profile, license=LicenseInfo(spdx="MIT", engine_version="1", distribution=Distribution.RUNTIME_OPTIONAL))
+    assert described.runtimes == (AcceleratorRuntime.CPU,) and (described.ram_mb, described.vram_mb) == (6104, 0)
 
 
 @pytest.mark.parametrize(("change", "code"), [

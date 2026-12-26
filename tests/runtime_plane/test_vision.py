@@ -190,6 +190,23 @@ def test_the_check_picture_is_a_real_picture() -> None:
     assert len({probe.new_digits() for _ in range(20)}) > 10
 
 
+def test_the_zero_has_nothing_inside() -> None:
+    """A stroke through the zero was read as a nine: qwen3-vl:2b, which sees well, failed 20 of 100 checks."""
+    rows = probe._FONT["0"].split()
+    assert all(row[1:4] == "000" for row in rows[1:-1])
+
+
+def test_a_model_without_sight_has_one_chance_in_ten_thousand() -> None:
+    """Every digit can come at every place, each has its own form, and only all of them in order pass."""
+    assert probe.LENGTH == 4 and len(set(probe._FONT.values())) == 10 == len(probe._FONT)
+    drawn = "".join(probe.new_digits() for _ in range(400))
+    assert len(drawn) == 1600 and set(drawn) == set("0123456789")
+    digits = "4071"
+    assert sum(probe.passed(f"{guess:04}", digits) for guess in range(10_000)) == 1
+    for answer in ("I can not see a picture.", "4 3 2 1", "4070 4071", "471", "0123456789"):
+        assert not probe.passed(answer, digits)
+
+
 def test_openai_answers_without_streaming_get_it_too() -> None:
     seen: list[Any] = []
 

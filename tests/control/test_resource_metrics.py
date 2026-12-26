@@ -245,6 +245,7 @@ def _app_settings(tmp_path: Path, **values: Any) -> SimpleNamespace:
     base = {"artifact_root": str(runtime / "artifacts"), "product_workspace_root": "", "product_object_root": "",
             "remote_config": "", "compute_nodes_config": "", "connectivity_config": "", "storage_policy_path": "",
             "db_name": "pados_ops", "operational_database_name": "", "corpus_database_name": "",
+            "log_dir": "", "log_max_bytes": 10_000_000, "log_files": 5,
             "product_database_name": "", "chat_provider": "", "fast_provider": "", "executor_provider": "",
             "ollama_base_url": "http://127.0.0.1:11434"}
     return SimpleNamespace(**{**base, **values})

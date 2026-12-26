@@ -35,6 +35,7 @@ from pados.local_intelligence.bench_tasks import (
     task_set_digest,
     text,
 )
+from pados.local_intelligence.memory_phase import USED, MemoryPhase, ModelMemory, ModelUsed, base_context
 from pados.local_intelligence.probes import CommandNotFound, CommandTimedOut, run_command
 from pados.local_intelligence.runtimes import loopback_endpoint
 
@@ -42,10 +43,17 @@ MAX_OUTPUT_CHARS = 8000
 SEED = 42
 
 
+NOT_LOADED = "MODEL_COULD_NOT_BE_LOADED"
+
+
 class BenchmarkRefused(RuntimeError):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class MeasurementSpoiled(BenchmarkRefused):
+    """No result can come of this run any more: it ends here and not after the other tasks."""
 
 
 class TotalDeadlineExceeded(RuntimeError):
@@ -274,6 +282,9 @@ class BenchmarkRunner:
     record: Record
     sampler_factory: Callable[[], ResourceSampler] = ResourceSampler
     log: Callable[[str], None] = print
+    own_memory: Callable[[int], ModelMemory] | None = None  # for a runtime that can not unload its model
+    needs_memory: bool = False  # for a profile, which is worth nothing without the memory of the model: no figure ends the run
+    _ps: list[dict[str, Any]] = field(default_factory=list)
 
     def _call(self, phase: str, task_id: str, messages: tuple[dict[str, str], ...], **options: Any) -> dict[str, Any]:
         sampler = self.sampler_factory()
@@ -303,6 +314,7 @@ class BenchmarkRunner:
         except httpx.HTTPError as exc:
             loaded = [{"error": type(exc).__name__}]
         entry = {"record_type": "ps", "phase": phase, "models": loaded}
+        self._ps.append(entry)
         self.record(entry)
         return entry
 
@@ -316,7 +328,7 @@ class BenchmarkRunner:
             self._skip("cold_start", "cold", "RUNTIME_CANNOT_UNLOAD")
             cold_runs = 0
         for index in range(cold_runs):
-            self.client.unload(self.model)
+            self._release()
             self._call("cold_start", f"cold_{index + 1}", prompt, num_ctx=8192, num_predict=64, think=False)
         self.ps("after_cold")
         for index in range(warm_runs):
@@ -340,6 +352,50 @@ class BenchmarkRunner:
             self.ps(f"after_{task.task_id}")
 
     _context_ok: bool = True
+
+    def memory(self) -> None:
+        """What the model itself holds, in the largest window that is wholly on the card."""
+        context = base_context(self._ps)
+        if self.own_memory is not None:
+            found = self.own_memory(context)
+        elif self.client.can_unload:
+            found = self._own(context)
+        else:
+            found = ModelMemory(context, refusal="GPU_MEMORY_NOT_ATTRIBUTABLE")
+        self.record(found.record())
+        if self.needs_memory and found.refusal is not None:
+            raise MeasurementSpoiled(found.refusal)
+
+    def _phase(self) -> MemoryPhase:
+        return MemoryPhase(self.client, self.model, card=lambda: self.sampler_factory().sample().get("gpu_mem_used_mib"),
+                           load=lambda size: self.client.chat(self.model, DETERMINISM_PROMPT, num_ctx=size, num_predict=32,
+                                                              think=False))
+
+    def _own(self, context: int) -> ModelMemory:
+        try:
+            return self._phase().run(context)
+        except ModelUsed:
+            raise MeasurementSpoiled(USED) from None
+
+    def _release(self) -> None:
+        try:
+            self._phase().release()
+        except ModelUsed:
+            raise MeasurementSpoiled(USED) from None
+
+    def first_look(self) -> None:
+        """One short round before the minutes of work: whether the model and the card are quiet enough for a result."""
+        if not self.needs_memory or self.own_memory is not None or not self.client.can_unload:
+            return
+        try:
+            found = self._own(base_context([]))
+        except (httpx.HTTPStatusError, httpx.TimeoutException):  # the runtime is there and did not get the model to answer
+            raise MeasurementSpoiled(NOT_LOADED) from None
+        except httpx.HTTPError:
+            raise MeasurementSpoiled("RUNTIME_UNREACHABLE") from None
+        self.record({**found.record(), "record_type": "first_look"})
+        if found.refusal is not None:
+            raise MeasurementSpoiled(found.refusal)
 
     def _quality(self, task: BenchTask, *, phase: str = "quality") -> dict[str, Any]:
         entry = self._call(phase, task.task_id, task.messages, num_ctx=task.num_ctx, num_predict=task.num_predict,
@@ -439,7 +495,7 @@ class BenchmarkRunner:
             return
         oks = []
         for index in range(cycles):
-            self.client.unload(self.model)
+            self._release()
             entry = self._call("reload", f"reload_{index + 1}", DETERMINISM_PROMPT, num_ctx=8192, num_predict=32,
                                think=False)
             oks.append(entry["ok"])
@@ -451,12 +507,15 @@ class BenchmarkRunner:
         self.record({"record_type": "meta", "benchmark_version": BENCHMARK_VERSION, "model": self.model,
                      "task_set_digest": task_set_digest(quality_tasks() + long_context_tasks()), "seed": SEED,
                      "started_at": datetime.now(UTC).isoformat()})
+        self.first_look()
         for name, phase in (("latency", self.latency), ("quality", self.quality), ("context", self.context),
-                            ("determinism", self.determinism), ("concurrency", self.concurrency),
+                            ("memory", self.memory), ("determinism", self.determinism), ("concurrency", self.concurrency),
                             ("timeout", self.timeout_behaviour), ("reload", self.reload_cycle)):
             self.log(f"phase {name}")
             try:
                 phase()
+            except MeasurementSpoiled:
+                raise
             except (httpx.HTTPError, BenchmarkRefused) as exc:
                 self.record({"record_type": "phase_error", "phase": name, "error": type(exc).__name__})
         self.record({"record_type": "meta_end", "finished_at": datetime.now(UTC).isoformat()})

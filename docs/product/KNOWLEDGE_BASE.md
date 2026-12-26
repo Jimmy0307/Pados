@@ -421,6 +421,22 @@ that nothing answers. **It does not protect a long question that tells the circu
 such an introduction found passages above the limit in 11 cases (English) and in all 16 (Chinese). Those passages are near to the
 circumstances, not to the question. A result is a passage to read, not a sign that the documents answer the question.
 
+**Search by meaning misses many questions in quite other words** (`knowledge_similarity_limit_benchmark.py`, 2026-12-26): 72 short
+made passages with one question each in other words, and 72 questions that no passage answers; a third each in Chinese, in English, and with question
+and passage in different languages or mixed. Half was for choosing a limit, the other half for this table. "Found": the right passage is
+above the limit and among the first five. "False": a question without an answer that gets a passage.
+
+| Limit, other half | Found | Chinese | English | Across or mixed | False |
+|---|---|---|---|---|---|
+| **0.28** (in use) | 21 of 36 | 9 of 12 | 6 of 12 | 6 of 12 | 16 of 36 |
+| 0.24 | 27 of 36 | | | | 18 of 36 |
+| none | 31 of 36 | 9 of 12 | 12 of 12 | 10 of 12 | 36 of 36 |
+
+The limit stays: on the choosing half every lower one gave more false results. 12 of the 16 false ones at 0.28 were questions about the subject of a
+passage that ask for something it does not say. So if a search finds nothing, that does not mean that the documents do not say it: ask again with
+words that they probably use. The keyword ranking, which is not in this table, finds those. The set has one author and short passages,
+and 12 questions per group are few; it does not show that one language is found better than another.
+
 Read these numbers with care. One author wrote the questions and chose the right documents, the Chinese documents are short
 and synthetic, and the groups are small: with 16 questions, one question is 0.06. Model and limit were chosen on the short
 sets, and the rule for the last sentence after the first result of the long ones, so the table is not an independent test

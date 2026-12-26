@@ -470,13 +470,14 @@ def profile_from_capability(evidence: ModelCapabilityProfile, *, license: Licens
     """The catalog description a measured profile supports: only measured facts, nothing extrapolated.
 
     Context length is the largest context whose retrieval checks all passed; tool use and structured output are
-    claimed only when every measured sample passed; memory is the measured GPU footprint on the measured
-    accelerator (no CPU path is claimed because none was measured on its own)."""
+    claimed only when every measured sample passed; memory is the measured footprint on the measured accelerator, the
+    main memory for a model that ran on the processor (no other path is claimed because none was measured)."""
     contexts = [o.context_tokens for o in evidence.observations_of(MeasuredCapability.LONG_CONTEXT_RETRIEVAL)
                 if o.all_passed and o.context_tokens]
     accelerator = evidence.binding.accelerator
-    measured = evidence.footprint.gpu_memory_mib
     cpu_path = accelerator in {AcceleratorRuntime.CPU, AcceleratorRuntime.NPU}
+    # On the processor nothing is on a GPU; profiles of benchmark 1.1 and older have their figure in the other field.
+    measured = evidence.footprint.gpu_memory_mib or (evidence.footprint.resident_size_mib if cpu_path else 0)
     unified = accelerator is AcceleratorRuntime.METAL
     return ModelRuntimeProfile(
         model_id=evidence.artifact.model_ref, backend=evidence.artifact.runtime_family,

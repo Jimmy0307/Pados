@@ -25,6 +25,15 @@ describe("a model card", () => {
     expect(html.match(/<button/g)).toHaveLength(1);  // Copy
   });
 
+  it("says what kind of number the measured memory is, and that an old one needs a new measurement", () => {
+    const memory = { mib: 4294, basis: "OWN_MEMORY", at_least_mib: 3365, measure_again: false, command: null } as const;
+    expect(card({ ...row, memory })).toContain("at most 4294 MiB, at least 3365 MiB");
+    const old = card({ ...row, memory: { mib: 6361, basis: "WHOLE_CARD", at_least_mib: null, measure_again: true, command: "pados model measure ollama-local qwen3:8b" } });
+    expect(old).toContain("the use of the whole graphics card");
+    expect(old).toContain("pados model measure ollama-local qwen3:8b");
+    expect(card({ ...row, memory: { mib: 700, basis: "PROCESSOR_ONLY", at_least_mib: null, measure_again: false, command: null } })).toContain("on the processor only");
+  });
+
   it("shows how to take an authorization away and warns about a stated identity", () => {
     const html = card({ ...row, identity: "OWNER_DECLARED", next: { step: "READY", command: null, code: null } }, [row.model_ref ?? ""]);
     expect(html).toContain("pados model revoke ollama/qwen3:8b@sha256:aa");

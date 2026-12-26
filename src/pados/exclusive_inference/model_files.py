@@ -59,12 +59,13 @@ def _projector(config: ExclusiveConfig) -> tuple[Path, ...]:
     return (path,)
 
 
-def estimate(config: ExclusiveConfig, parts: tuple[Path, ...], now: Resources) -> MemoryEstimate:
+def estimate(config: ExclusiveConfig, parts: tuple[Path, ...], now: Resources, *, on_card: bool = True) -> MemoryEstimate:
     """RAM for the part of the model that the GPU cannot hold, plus the configured margin.
 
-    An estimate from file sizes, not a measurement: a GPU whose free memory is unknown counts as none."""
+    An estimate from file sizes, not a measurement: a GPU whose free memory is unknown counts as none, and
+    so does every GPU when the server program can not use one (``on_card``)."""
     size = -(-sum(part.stat().st_size for part in (*parts, *_projector(config))) // _MIB)
-    offloads = config.runtime.gpu_layers != 0
+    offloads = on_card and config.runtime.gpu_layers != 0
     gpu = min(size, max(0, (now.vram_free_mib or 0) - GPU_WORKING_MIB)) if offloads else 0
     needed = size - gpu + config.ram_margin_mib
     return MemoryEstimate(len(parts), size, gpu, needed, now.ram_available_mib, needed <= now.ram_available_mib)
