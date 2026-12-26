@@ -22,6 +22,10 @@ RESTORED = "data/restored-20260101000000/projects/shop-1a2b/node_modules"  # whe
 in_projects = pytest.mark.parametrize("packages", [PACKAGES, RESTORED])
 
 
+def _named(packages: str) -> str:
+    return packages.removeprefix("data/").removeprefix("workspace/").removesuffix("/node_modules")
+
+
 def _link(link: Path, target: Path) -> Path:
     link.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
@@ -54,7 +58,7 @@ def test_a_link_in_a_project_goes_aside_as_a_link_and_the_project_is_named(carri
     assert ";;;WD)" in private_folders.access_list(home / packages / "real")
     before = _look(outside)
     said = _open(program)["new_place"]
-    assert said["projects"] == ["other", "shop-1a2b"] and _look(outside) == before
+    assert said["projects"] == ["other", _named(packages)] and _look(outside) == before
     assert ";;;WD)" not in private_folders.access_list(home / packages / "real")
     assert not any(is_link(path) for path in (home / "data").rglob("*")) and (home / packages / "real" / "index.js").is_file()
     for name in (f"{packages}/a", f"{packages}/.pnpm/a@1/node_modules/b", "data/workspace/other/gone"):
@@ -77,7 +81,8 @@ def test_neither_a_second_move_nor_deleting_the_data_follows_what_was_put_aside(
 
 @pytest.mark.parametrize("where", ["data/workspace/shop", "data/workspace", "data/artifacts/a/b/link", "data/postgres/18/base/1/link", "models/x/link",
                                    "backups/a/link", "data/restored-20260101000000/link", "data/restored-20260101000000/projects",
-                                   "data/restored-20260101000000/projects/shop", "data/restored-20260101000000/artifacts/a/link", "data/restored-1/projects/shop/link",
+                                   "data/restored-20260101000000/projects/shop", "data/restored-20260101000000/artifacts/a/link", "data/restored-1/projects/shop/link", "data/RESTORED-20260101000000/projects/shop/link",
+                                   "data/restored-202601010000000/projects/shop/link", "data/restored-20260101000000/x/projects/shop/link",
                                    "cache/link", "before-20260101000000"])
 def test_a_link_anywhere_else_is_refused_and_named(carried: tuple[Portable, Path], outside: Path, where: str) -> None:
     program, home = carried
@@ -90,6 +95,14 @@ def test_a_link_anywhere_else_is_refused_and_named(carried: tuple[Portable, Path
         _open(program)
     assert refused.value.detail == where and is_link(link) and (inside is None or is_link(inside)) and _look(outside) == before
     assert not list(home.glob("before-*/config"))
+
+
+def test_a_project_and_its_earlier_copy_are_told_apart(carried: tuple[Portable, Path], outside: Path) -> None:
+    program, home = carried
+    _link(home / PACKAGES / "a", outside)
+    _link(home / RESTORED / "a", outside)
+    assert _open(program)["new_place"]["projects"] == ["restored-20260101000000/projects/shop-1a2b", "shop-1a2b"]
+    assert is_link(_aside(home) / PACKAGES / "a") and is_link(_aside(home) / RESTORED / "a")
 
 
 @in_projects
@@ -111,8 +124,8 @@ def test_a_stop_in_the_middle_still_names_the_projects(
             _open(program)
     path = home / "state" / "new-place.json"
     kept = json.loads(path.read_text(encoding="utf-8"))
-    _write(path, json.dumps({**kept, "projects": [*kept["projects"], "text of somebody", 5]}))
-    assert _open(program)["new_place"]["projects"] == ["shop-1a2b"], "only names of folders that are there"
+    _write(path, json.dumps({**kept, "projects": [*kept["projects"], "text of somebody", "restored-1/projects/shop-1a2b", "../data", 5]}))
+    assert _open(program)["new_place"]["projects"] == [_named(packages)], "only names of folders that are there"
 
 
 def test_the_way_back_from_a_restore_ends_with_the_move_and_is_named(carried: tuple[Portable, Path]) -> None:

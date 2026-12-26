@@ -168,7 +168,7 @@ if sys.platform == "win32":
         """Rights that a file or folder inside has of its own are taken away: only those of ``home`` count. A link is left alone: what it
         leads to is not part of this folder. ``skip``: folders not to look into."""
         empty = _EmptyList(2, 0, ctypes.sizeof(_EmptyList), 0, 0)
-        for path in (path for path, entry in below(home, skip) if not is_link(entry)):
+        for path in (Path(entry.path) for _, entry in below(home, skip) if not is_link(entry)):
             if re.search(r"D:(?!AI)|\((?:A|D);(?![^;]*ID)", access_list(path)):
                 error = _advapi32.SetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _DACL | _UNPROTECTED_DACL, None, None,
                                                         ctypes.cast(ctypes.byref(empty), wintypes.LPVOID), None)
@@ -251,21 +251,21 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     if sys.platform != "win32":
         return []
     closed: list[Path] = []
-    waiting = [(home, 0)]
+    waiting = [(home, deep(home), 0)]
     while waiting:
-        folder, depth = waiting.pop()
+        folder, place, depth = waiting.pop()
         try:
             if repair:
-                _settle(folder)
-            with os.scandir(deep(folder)) as entries:
-                inside = [folder / entry.name for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
+                _settle(Path(place))
+            with os.scandir(place) as entries:
+                inside = [(folder / entry.name, entry.path) for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
         except PermissionError:
             closed.append(folder)
             continue
         except OSError:  # it went away meanwhile, or it is no ordinary folder
             continue
         if depth < _DEPTH:
-            waiting += [(path, depth + 1) for path in inside if depth or path.name.casefold() not in _NOT_SEARCHED]
+            waiting += [(path, place, depth + 1) for path, place in inside if depth or path.name.casefold() not in _NOT_SEARCHED]
     return sorted(closed)
 
 

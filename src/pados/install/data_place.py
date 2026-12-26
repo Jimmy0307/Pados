@@ -41,8 +41,9 @@ MESSAGES = {
                                 "Copy the folder of PADOS to a place where you may write.",
     "DATA_FOLDER_IS_A_LINK": "PADOS-Data, or something in it, is a link to another place, or has a name that ends with a dot or a space. Nothing "
                              "was changed. Remove it, or put the real folder there.",
-    "DATA_PATH_NOT_USABLE": "Windows cannot use the path of something in PADOS-Data; the brackets name it. It is too long or damaged. Nothing was "
-                            "changed. Shorten the names of its folders at the earlier place, or check the disk, and copy the folder again.",
+    "DATA_PATH_NOT_USABLE": "Windows cannot use the path of something in PADOS-Data; the brackets name it. It is too long or damaged, or it is a link "
+                            "that Linux (WSL) made. Nothing was changed. Shorten the names of its folders at the earlier place, delete the link, or check "
+                            "the disk, and copy the folder again.",
     "DATA_WITH_UNFINISHED_UPDATE": "An update was interrupted in this data, and only the place where it ran can finish it. Nothing was changed. "
                                    "Put the folder back there, start PADOS once, stop it, and carry it again.",
     "DATA_FROM_ANOTHER_PLACE": "PADOS-Data was not used at this place before, so PADOS does not touch it. If it is yours, open PADOS.exe in the "

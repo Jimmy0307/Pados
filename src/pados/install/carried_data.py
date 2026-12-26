@@ -59,7 +59,8 @@ _ENTERED = {
     "connectivity.json": "pados connectivity", "remote": "pados remote", "extensions": "pados mcp / pados skill", "identity": "pados device",
     "acceptance": "pados key"}
 _IN_CONFIG = {"config/remote.json": "pados remote", "config/activation.json": "pados restore --switch-back"}
-_IN_PROJECT = re.compile(r"data/(?:workspace|restored-\d{14}/projects)/([^/]+)/.+", re.IGNORECASE)  # the second after "restore --activate"
+_IN_PROJECT = re.compile(r"data/((?:workspace|restored-\d{14}/projects)/[^/]+)/.+")  # exactly as in _DATA; the second after "restore --activate"
+_COPY = re.compile(r"restored-\d{14}")
 _ASIDE = re.compile(r"before-\d{14}")
 _LONGEST = LONGEST
 _SETTING = re.compile(r"PADOS_[A-Z0-9_]{1,80}")
@@ -121,9 +122,9 @@ def _look_through(home: Path) -> list[Path]:
 
 
 def _project(path: Path, home: Path) -> str | None:
-    """The folder of the project that this lies in."""
+    """The folder of the project that this lies in. One name can stand in the workspace and in a restored copy: the copy is named, too."""
     found = _IN_PROJECT.fullmatch(path.relative_to(home).as_posix())
-    return found.group(1) if found else None
+    return found.group(1).removeprefix("workspace/") if found else None
 
 
 def _cluster(program: Path, home: Path) -> Cluster | None:
@@ -217,7 +218,9 @@ def _said_before(home: Path) -> list[str]:
 
 def _projects_said_before(home: Path) -> list[str]:
     data = home / "data"
-    there = {path.name for folder in (data / "workspace", *data.glob("restored-*/projects")) if folder.is_dir() for path in folder.iterdir()}
+    copies = [path / "projects" for path in data.iterdir() if _COPY.fullmatch(path.name)] if data.is_dir() else []
+    there = {path.name if folder.name != "projects" else path.relative_to(data).as_posix()
+             for folder in (data / "workspace", *copies) if folder.is_dir() for path in folder.iterdir()}
     return [item for item in (moved_home.notice(home) or {}).get("projects", ()) if item in there]
 
 
