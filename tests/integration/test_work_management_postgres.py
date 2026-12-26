@@ -297,6 +297,15 @@ def test_a_plan_needs_a_confirmed_goal_and_something_to_run(desk: Desk) -> None:
     assert found["refusal"] == "PLAN_HAS_NO_STEPS" and found["left_out"][0]["reason"] == "DONE_BY_A_PERSON"
 
 
+def test_a_plan_without_steps_names_the_real_reason(desk: Desk) -> None:
+    """What the person can change comes first: a missing model, and not that there is nothing to run."""
+    desk.confirm()
+    manual, draft = desk.add("by hand", kind=None), desk.add("draft", kind="SUMMARIZE")
+    desk.needs(draft, manual)
+    assert desk.preview()["refusal"] == "LOCAL_MODEL_NOT_READY" and not desk.preview()["can_submit"]
+    refused("LOCAL_MODEL_NOT_READY", desk.submit)
+
+
 def test_the_preview_says_what_stays_out_and_why(desk: Desk) -> None:
     desk.confirm()
     manual, check, draft = desk.add("by hand", kind=None), desk.add("check"), desk.add("draft", kind="SUMMARIZE")

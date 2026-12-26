@@ -101,6 +101,17 @@ def _read(session: Session, goal: GoalLineage, *, model_ready: bool | frozenset[
     return {**found, "steps": steps, "digest": kept_plan.plan_digest(goal.current["content_hash"], steps)}, plans
 
 
+# What stands in the way, the one that a person can change first at the top. Other tasks only follow from these.
+_REASONS = ("LOCAL_MODEL_NOT_READY", "NO_LOCAL_MODEL_SEES_PICTURES", "WORK_KIND_NOT_AVAILABLE", "WAITS_FOR_ANOTHER_GOAL")
+
+
+def no_steps(left_out: list[dict[str, Any]]) -> WorkRefused:
+    """Why PADOS can run none of the open tasks. "No task" is said only where there is no other reason."""
+    code = next((reason for reason in _REASONS if any(item["reason"] == reason for item in left_out)), "PLAN_HAS_NO_STEPS")
+    named = [str(item["title"]) for item in left_out if item["reason"] == code == "WORK_KIND_NOT_AVAILABLE"]
+    return WorkRefused(code, detail=", ".join(named[:3]))
+
+
 def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any]]) -> WorkRefused | None:
     """The first thing that keeps this goal from being planned now."""
     if goal.closed:
@@ -111,7 +122,7 @@ def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any
     if running is not None:
         return WorkRefused("GOAL_HAS_ACTIVE_RUN", detail=str(running["loop_id"]))
     if not found["steps"]:
-        return WorkRefused("PLAN_HAS_NO_STEPS")
+        return no_steps(found["left_out"])
     if len(found["steps"]) > STEPS_MAX:
         return WorkRefused("PLAN_TOO_LARGE", detail=f"{len(found['steps'])}/{STEPS_MAX}")
     not_fixed: WorkRefused | None = found.get("not_fixed")

@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import platform
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -121,6 +121,14 @@ def tier_advice(kind: Kind, *, interactive: bool) -> Advice:
         return Advice(Tier.ESCALATION_REQUEST, "EVALUATION_UNREADABLE")
 
 
+def _beside(advice: Advice, considered: Sequence[Mapping[str, Any]]) -> Advice:
+    """The quality tasks compare the small model with the large one of the exclusive mode. That nobody ran them does not mean
+    that nothing is known: a model of this list can be measured for this kind of work by its own measurement."""
+    if advice.reason == "NO_MEASURED_LOCAL_MODEL" and any(row["success_floor"] is not None for row in considered):
+        return Advice(Tier.SMALL_MODEL, "MEASURED_NOT_COMPARED")
+    return advice
+
+
 def _reasons(plan: CallPlan, floor: float | None, places: frozenset[AcceleratorRuntime | None], needed: int,
              room: int) -> list[str]:
     assert plan.bound is not None
@@ -172,6 +180,7 @@ class ModelSuggester:
                 "resource_reasons": _resource_reasons(plan, candidate.model_ref)}))
         ordered = sorted(rows, key=lambda row: row[:2])
         best = ordered[0][2] if ordered and not ordered[0][0] else None
-        return {"task": task, "context_tokens": context_tokens, "suggested": best, "considered": [row[2] for row in ordered],
+        considered = [row[2] for row in ordered]
+        return {"task": task, "context_tokens": context_tokens, "suggested": best, "considered": considered,
                 "refused": refused, "resources": now.as_dict(), "resource_plan": plan.plan_hash, "authority": "NONE",
-                "advice": asdict(tier_advice(kind, interactive=interactive))}
+                "advice": asdict(_beside(tier_advice(kind, interactive=interactive), considered))}

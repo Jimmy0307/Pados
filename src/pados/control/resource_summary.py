@@ -43,6 +43,7 @@ from pados.lifecycle.storage_flexibility import (
     pressure_of,
 )
 from pados.lifecycle.storage_policy import StoragePolicy, StoragePolicyError, load_storage_policy
+from pados.operability.log_settings import log_policy
 
 SCHEMA = "pados.control.resources.v1"
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
@@ -66,7 +67,7 @@ def storage_locations(settings: Any) -> tuple[StorageLocation, ...]:
     root = artifact_root(settings)
     jobs = StorageLocation("job_artifacts", StorageCategory.ARTIFACTS, (DataKind.PROJECT_EVIDENCE,), root,
                            LocationStatus.MEASURED if root.exists() else LocationStatus.MISSING)
-    return build_locations(settings, runtime_root=runtime_root(settings), extra=(jobs,))
+    return build_locations(settings, runtime_root=runtime_root(settings), log_root=log_policy(settings).directory, extra=(jobs,))
 
 
 def load_policy(settings: Any) -> tuple[StoragePolicy, str]:

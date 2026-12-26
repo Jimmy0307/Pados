@@ -82,6 +82,7 @@ export const aiOptionsEn = {
   "advice.tier.LARGE_MODEL_NOT_INTERACTIVE": "In the quality tasks, only the large model was good enough, and it is too slow for a conversation. Run it for a prepared task.",
   "advice.tier.NO_LOCAL_MODEL_MEASURED_SUFFICIENT": "In the quality tasks, no model on this computer was good enough for this kind of work.",
   "advice.tier.NO_MEASURED_LOCAL_MODEL": "No quality tasks were run yet for this kind of work, so nothing is known about small and large models.",
+  "advice.tier.MEASURED_NOT_COMPARED": "A model above was measured for this kind of work. It was not compared with a large model in the quality tasks, so it is not known whether a large one would do better.",
   "advice.tier.EVALUATION_UNREADABLE": "The stored quality results cannot be read.",
 
   "chat.model.choose": "Choose a model",
@@ -230,6 +231,7 @@ export const aiOptionsZhTW: Record<keyof typeof aiOptionsEn, string> = {
   "advice.tier.LARGE_MODEL_NOT_INTERACTIVE": "在品質測試中，只有大型模型足以勝任，但它太慢，不適合對話。請用於事先準備好的工作。",
   "advice.tier.NO_LOCAL_MODEL_MEASURED_SUFFICIENT": "在品質測試中，這台電腦上沒有模型足以處理這類工作。",
   "advice.tier.NO_MEASURED_LOCAL_MODEL": "這類工作尚未進行品質測試，因此無法比較小型和大型模型。",
+  "advice.tier.MEASURED_NOT_COMPARED": "上方已有模型針對這類工作完成量測，但尚未在品質測試中與大型模型比較，因此不知道大型模型是否會更好。",
   "advice.tier.EVALUATION_UNREADABLE": "無法讀取已儲存的品質測試結果。",
 
   "chat.model.choose": "選擇模型",

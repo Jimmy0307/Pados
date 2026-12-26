@@ -28,6 +28,13 @@ describe("navigation", () => {
 });
 
 describe("refusals", () => {
+  it("a plan without a step says the real reason and what to do, in both languages", () => {
+    for (const code of ["PLAN_HAS_NO_STEPS", "LOCAL_MODEL_NOT_READY", "NO_LOCAL_MODEL_SEES_PICTURES", "WORK_KIND_NOT_AVAILABLE", "WAITS_FOR_ANOTHER_GOAL"]) {
+      for (const locale of ["en", "zh-TW"] as const) expect(refusalText(translator(locale), code)).not.toContain(code);
+    }
+    expect(refusalText(t, "LOCAL_MODEL_NOT_READY")).toContain("Models shows the next step");
+  });
+
   const refused = (detail: unknown): HttpError => new HttpError("SERVER_ERROR", 409, "TASK_DEPENDENCY_CYCLE", "r", false, "NO", detail);
   it("shows the server's detail after the code", () => {
     expect(refusalDetail(refused({ detail: "TASK_DEPENDENCY_CYCLE: A → B → A" }))).toBe("A → B → A");

@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 from pados.config import Settings
+from pados.control.resource_summary import filesystem_metrics, storage_locations
 from pados.enterprise.classification import DataClassification
+from pados.lifecycle.accounting import LocationStatus, account_storage, storage_report
+from pados.operability.log_settings import log_policy
 from pados.operations import storage_cleanup
 from pados.operations.storage_cleanup import CleanupRefused
 from pados.remote.staging import StagingArea
@@ -66,6 +69,29 @@ def test_the_plan_holds_only_expired_files_that_pados_owns(world: tuple[Settings
     after = sorted(path for path in tmp_path.rglob("*") if path.is_file())
     assert result["deleted"] == 4 and result["bytes_freed"] == 400 and len(before) - len(after) == 4
     assert (logs / "my-notes.txt").exists() and not leftover.parent.exists()
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_an_installation_counts_the_logs_that_its_cleanup_removes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: bool) -> None:
+    """The page said LOCATION_NOT_MEASURED: it looked beside the artifacts, and an installation keeps its logs in its own folder."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("PADOS_HOME", str(home))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(home / "config" / "pados.env"))  # as the commands of an installation set it
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    logs = tmp_path / "elsewhere" if configured else home / "logs"
+    settings = Settings(_env_file=None, PADOS_ARTIFACT_ROOT=str(home / "data" / "artifacts"),
+                        **({"PADOS_LOG_DIR": str(logs)} if configured else {}))
+    assert log_policy(settings).directory == logs.resolve()
+    _file(logs / "pados-api.000001.log")
+    _file(logs / "pados-api.000002.log")
+    found = {row.location_id: row for row in storage_locations(settings)}["runtime_logs"]
+    assert found.root == logs.resolve() and found.status is LocationStatus.MEASURED
+    shown = {item.metric_id: item for item in filesystem_metrics(account_storage([found], now=NOW).locations, NOW)}
+    assert shown["operational_logs"].value == 200
+    assert [row["name"] for row in storage_cleanup.preview(settings, now=NOW)["files"]] == ["pados-api.000001.log"]
+    report = storage_report(settings, runtime_root=tmp_path / "runtime", log_root=log_policy(settings).directory, now=NOW)
+    assert next(row for row in report["locations"] if row["location_id"] == "runtime_logs")["bytes"] == 200
 
 
 @pytest.mark.parametrize("change", ["new", "edited", "gone"])

@@ -238,6 +238,7 @@ def build_locations(
     herdr_root: Path | None = None,
     sandbox_roots: Sequence[Path] = (),
     tombstone_ledger: Path | None = None,
+    log_root: Path | None = None,
     extra: Iterable[StorageLocation] = (),
 ) -> tuple[StorageLocation, ...]:
     """Every PADOS storage location derivable from configuration.
@@ -245,7 +246,8 @@ def build_locations(
     Unset configuration means the location is absent (never an error); a config
     file that cannot be parsed yields a ``CONFIG_INVALID`` location with no root.
     Herdr telemetry and sandbox working roots have no configured store yet and
-    are accepted as injected roots.
+    are accepted as injected roots. ``log_root`` is the folder that PADOS writes its logs to
+    (``log_policy``); an installation does not keep it in the runtime folder.
     """
     locations: list[StorageLocation] = []
     if settings.product_object_root:
@@ -262,7 +264,8 @@ def build_locations(
     if settings.connectivity_config:
         locations.extend(_connectivity_locations(settings.connectivity_config))
     runtime = Path(runtime_root)
-    locations.append(_location("runtime_logs", _C.OPERATIONAL_LOGS, (_K.OPERATIONAL_LOG,), runtime / "logs"))
+    locations.append(_location("runtime_logs", _C.OPERATIONAL_LOGS, (_K.OPERATIONAL_LOG,),
+                               log_root or runtime / "logs"))
     locations.append(_location("runtime_cache", _C.CACHE, (_K.CACHE_ENTRY,), runtime / "cache"))
     locations.append(_location("release_test_evidence", _C.RELEASE_TEST_EVIDENCE, (_K.RELEASE_TEST_EVIDENCE,),
                                runtime / "artifacts" / "reports"))
@@ -455,13 +458,14 @@ def storage_report(
     herdr_root: Path | None = None,
     sandbox_roots: Sequence[Path] = (),
     tombstone_ledger: Path | None = None,
+    log_root: Path | None = None,
     policy: RetentionPolicy | None = None,
     now: datetime | None = None,
     max_entries: int = DEFAULT_MAX_ENTRIES,
 ) -> dict[str, Any]:
     """Convenience entry point for CLI/API wiring: configuration -> report dict."""
     locations = build_locations(settings, runtime_root=runtime_root, herdr_root=herdr_root,
-                                sandbox_roots=sandbox_roots, tombstone_ledger=tombstone_ledger)
+                                sandbox_roots=sandbox_roots, tombstone_ledger=tombstone_ledger, log_root=log_root)
     database = account_database(engine) if include_database else None
     return account_storage(locations, policy=policy, now=now, max_entries=max_entries,
                            database=database).to_dict()

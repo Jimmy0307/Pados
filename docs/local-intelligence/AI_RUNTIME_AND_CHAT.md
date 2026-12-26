@@ -177,7 +177,8 @@ its receipt.
 
 **Which model gets a picture.** Only one that is known to look at pictures: Ollama lists it, or a llama.cpp server says that
 it loaded a projector file. For any other server or gateway nobody knows, and **Check whether it sees pictures** shows the
-model a picture with four made digits. It gets pictures only after it named them. A name proves nothing. This says that a model
+model a picture with four made digits. It gets pictures only after it named all four in order; a model that guesses has one chance
+in ten thousand. The name of a model proves nothing. This says that a model
 sees, not how well: PADOS does not measure the quality of answers about pictures.
 
 **In AI Chat** you attach a PNG or JPEG file from this computer or from the project folder, at most 4 for a question and 40 for a

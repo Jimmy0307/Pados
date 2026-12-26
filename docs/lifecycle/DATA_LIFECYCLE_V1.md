@@ -490,7 +490,7 @@ changed here:
 ## Operator command
 
 `pados storage report [--runtime-root runtime] [--database] [--json]` prints storage by category with the
-`eligible_for_purge` estimate. It is read-only (`recommendation_only=true`, `autonomous_deletion=false`),
+`eligible_for_purge` estimate. Without `--runtime-root` it reads the folders of the settings, and the logs where PADOS writes them. It is read-only (`recommendation_only=true`, `autonomous_deletion=false`),
 reports sizes and counts only (never file names), and `--database` adds per-category operational table
 sizes. Purge is never run by this command; it requires an explicit plan (`plan_purge`) approved by its exact
 plan hash (`apply_purge`).

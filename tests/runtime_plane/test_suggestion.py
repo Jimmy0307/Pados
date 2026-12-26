@@ -103,6 +103,16 @@ def test_a_gateway_is_never_suggested(world: World) -> None:
     assert found["suggested"] is None and "sim-gw" not in json.dumps(found)
 
 
+def test_the_advice_does_not_say_unmeasured_beside_a_measured_model(world: World) -> None:
+    """The row said MEASURED_FOR_THIS and the line below it that nothing is known about small and large models."""
+    world.authorize(PROFILE.artifact.model_ref)
+    found = suggest(world)
+    assert "MEASURED_FOR_THIS" in found["considered"][0]["reasons"]
+    assert (found["advice"]["reason"], found["advice"]["tier"]) == ("MEASURED_NOT_COMPARED", "SMALL_MODEL")
+    unmeasured = tier_advice(next(iter(KINDS.values())), interactive=False)
+    assert unmeasured.reason == "NO_MEASURED_LOCAL_MODEL"  # without a measured model it stays as it was
+
+
 def test_the_advice_reads_the_stored_evaluations_and_a_broken_one_is_no_result() -> None:
     def store(tier: str, passed: int) -> None:
         path = evaluation_file(tier)
