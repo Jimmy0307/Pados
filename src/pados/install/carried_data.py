@@ -59,7 +59,7 @@ _ENTERED = {
     "connectivity.json": "pados connectivity", "remote": "pados remote", "extensions": "pados mcp / pados skill", "identity": "pados device",
     "acceptance": "pados key"}
 _IN_CONFIG = {"config/remote.json": "pados remote", "config/activation.json": "pados restore --switch-back"}
-_PROJECTS = ("data", "workspace")
+_IN_PROJECT = re.compile(r"data/(?:workspace|restored-\d{14}/projects)/([^/]+)/.+", re.IGNORECASE)  # the second after "restore --activate"
 _ASIDE = re.compile(r"before-\d{14}")
 _LONGEST = LONGEST
 _SETTING = re.compile(r"PADOS_[A-Z0-9_]{1,80}")
@@ -105,7 +105,7 @@ def _look_through(home: Path) -> list[Path]:
     links, room, path = [], len(deep(home / "before-00000000000000")) - len(deep(home)), home
     try:
         for path, entry in below(home, lambda path: _is_aside(path, home)):
-            if path.name.endswith((".", " ")) or (is_link(entry) and not _is_in_a_project(path, home)):
+            if path.name.endswith((".", " ")) or (is_link(entry) and _project(path, home) is None):
                 raise PostgresError("DATA_FOLDER_IS_A_LINK", path.relative_to(home).as_posix())
             if len(deep(path)) + room > _LONGEST:
                 raise PostgresError("DATA_PATH_NOT_USABLE", path.relative_to(home).as_posix())
@@ -120,9 +120,10 @@ def _look_through(home: Path) -> list[Path]:
     return sorted(links)
 
 
-def _is_in_a_project(path: Path, home: Path) -> bool:
-    parts = path.relative_to(home).parts
-    return len(parts) > len(_PROJECTS) + 1 and tuple(part.casefold() for part in parts[:len(_PROJECTS)]) == _PROJECTS
+def _project(path: Path, home: Path) -> str | None:
+    """The folder of the project that this lies in."""
+    found = _IN_PROJECT.fullmatch(path.relative_to(home).as_posix())
+    return found.group(1) if found else None
 
 
 def _cluster(program: Path, home: Path) -> Cluster | None:
@@ -150,7 +151,7 @@ def _sort_out(offered: Path, home: Path, values: dict[str, str] | None, links: S
     kept, left_out = carried_settings.decide(home, values or {})
     marker = _marker(home, values or {})
     said = _said_before(home)
-    projects = sorted({*(path.relative_to(home).parts[len(_PROJECTS)] for path in links), *_projects_said_before(home)})
+    projects = sorted({*(name for path in links if (name := _project(path, home))), *_projects_said_before(home)})
     left_out = sorted({*left_out, *said, *(name for path in going if (name := _shown(path.relative_to(home).as_posix())))})
     mode = _storage_mode(home)
     copy = _equal_copy(offered, home / "runtime")
@@ -215,8 +216,8 @@ def _said_before(home: Path) -> list[str]:
 
 
 def _projects_said_before(home: Path) -> list[str]:
-    folder = home.joinpath(*_PROJECTS)
-    there = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
+    data = home / "data"
+    there = {path.name for folder in (data / "workspace", *data.glob("restored-*/projects")) if folder.is_dir() for path in folder.iterdir()}
     return [item for item in (moved_home.notice(home) or {}).get("projects", ()) if item in there]
 
 

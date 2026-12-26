@@ -18,6 +18,8 @@ from tests.install.test_carried_allow_list import _aside
 from tests.install.test_carried_data import Asked, Portable, _icacls, _open, _write, asked, carried, pytestmark  # noqa: F401
 
 PACKAGES = "data/workspace/shop-1a2b/node_modules"
+RESTORED = "data/restored-20260101000000/projects/shop-1a2b/node_modules"  # where the projects lie after "pados restore --activate"
+in_projects = pytest.mark.parametrize("packages", [PACKAGES, RESTORED])
 
 
 def _link(link: Path, target: Path) -> Path:
@@ -41,27 +43,29 @@ def _look(folder: Path) -> dict[str, tuple[str, bytes, int]]:
             for path in (folder, *sorted(folder.rglob("*")))}
 
 
-def test_a_link_in_a_project_goes_aside_as_a_link_and_the_project_is_named(carried: tuple[Portable, Path], outside: Path) -> None:
+@in_projects
+def test_a_link_in_a_project_goes_aside_as_a_link_and_the_project_is_named(carried: tuple[Portable, Path], outside: Path, packages: str) -> None:
     program, home = carried
-    _link(home / PACKAGES / "a", outside)
-    _link(home / PACKAGES / ".pnpm" / "a@1" / "node_modules" / "b", outside)
+    _link(home / packages / "a", outside)
+    _link(home / packages / ".pnpm" / "a@1" / "node_modules" / "b", outside)
     _link(home / "data" / "workspace" / "other" / "gone", outside.parent / "is not there")
-    _write(home / PACKAGES / "real" / "index.js", "x")
+    _write(home / packages / "real" / "index.js", "x")
     _icacls(home, "/grant", "*S-1-1-0:(OI)(CI)R")  # so that PADOS gives the whole folder other rights
-    assert ";;;WD)" in private_folders.access_list(home / PACKAGES / "real")
+    assert ";;;WD)" in private_folders.access_list(home / packages / "real")
     before = _look(outside)
     said = _open(program)["new_place"]
     assert said["projects"] == ["other", "shop-1a2b"] and _look(outside) == before
-    assert ";;;WD)" not in private_folders.access_list(home / PACKAGES / "real")
-    assert not any(is_link(path) for path in (home / "data").rglob("*")) and (home / PACKAGES / "real" / "index.js").is_file()
-    for name in (f"{PACKAGES}/a", f"{PACKAGES}/.pnpm/a@1/node_modules/b", "data/workspace/other/gone"):
+    assert ";;;WD)" not in private_folders.access_list(home / packages / "real")
+    assert not any(is_link(path) for path in (home / "data").rglob("*")) and (home / packages / "real" / "index.js").is_file()
+    for name in (f"{packages}/a", f"{packages}/.pnpm/a@1/node_modules/b", "data/workspace/other/gone"):
         assert is_link(_aside(home) / name)
 
 
+@in_projects
 def test_neither_a_second_move_nor_deleting_the_data_follows_what_was_put_aside(
-        carried: tuple[Portable, Path], outside: Path, tmp_path: Path, asked: Asked) -> None:
+        carried: tuple[Portable, Path], outside: Path, tmp_path: Path, asked: Asked, packages: str) -> None:
     program, home = carried
-    _link(home / PACKAGES / "a", outside)
+    _link(home / packages / "a", outside)
     before = _look(outside)
     _open(program)
     moved_home.was_told(home)
@@ -72,7 +76,9 @@ def test_neither_a_second_move_nor_deleting_the_data_follows_what_was_put_aside(
 
 
 @pytest.mark.parametrize("where", ["data/workspace/shop", "data/workspace", "data/artifacts/a/b/link", "data/postgres/18/base/1/link", "models/x/link",
-                                   "backups/a/link", "data/restored-20260101000000/link", "cache/link", "before-20260101000000"])
+                                   "backups/a/link", "data/restored-20260101000000/link", "data/restored-20260101000000/projects",
+                                   "data/restored-20260101000000/projects/shop", "data/restored-20260101000000/artifacts/a/link", "data/restored-1/projects/shop/link",
+                                   "cache/link", "before-20260101000000"])
 def test_a_link_anywhere_else_is_refused_and_named(carried: tuple[Portable, Path], outside: Path, where: str) -> None:
     program, home = carried
     if (home / where).is_dir():
@@ -86,10 +92,12 @@ def test_a_link_anywhere_else_is_refused_and_named(carried: tuple[Portable, Path
     assert not list(home.glob("before-*/config"))
 
 
-def test_a_stop_in_the_middle_still_names_the_projects(carried: tuple[Portable, Path], outside: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@in_projects
+def test_a_stop_in_the_middle_still_names_the_projects(
+        carried: tuple[Portable, Path], outside: Path, monkeypatch: pytest.MonkeyPatch, packages: str) -> None:
     program, home = carried
-    _link(home / PACKAGES / "a", outside)
-    _link(home / PACKAGES / "b", outside)
+    _link(home / packages / "a", outside)
+    _link(home / packages / "b", outside)
     replace = carried_data.replace_with_retry
 
     def ends(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:

@@ -206,7 +206,7 @@ place, also another drive letter, in its settings and databases, and closes the 
   `before-<time>`; look your earlier values up there, and delete it when you need it no longer.
 - Links inside a project, such as those that pnpm makes in `node_modules`, are put aside as well, and what they lead to is not touched. The start
   page names the projects: install their packages again. A link anywhere else in `PADOS-Data` is refused with `DATA_FOLDER_IS_A_LINK`, and the
-  message names it; that includes the projects of a restored copy (`data\restored-...`): delete `node_modules` there before you copy.
+  message names it.
 - After `pados restore --activate`, the way back (`--switch-back`) ends with the move, and the start page says so. If you want to go back,
   do it before you copy the folder. The earlier data itself stays in the folder.
 - Who once had a copy of your folder can bring it back to the same place on your computer later, and PADOS does not ask. Keep the disk with you.
