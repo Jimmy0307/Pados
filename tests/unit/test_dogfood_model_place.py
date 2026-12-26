@@ -81,6 +81,8 @@ def test_a_flow_with_a_local_model_passes_only_with_its_place(tmp_path: Path, mo
     world.out, world.results, world.program, world.values = tmp_path, {}, {}, {"profile": str(profile)}
     world.ollama = _Ollama()  # type: ignore[assignment]
     monkeypatch.setattr(scenarios.Scenarios, "installed_files", lambda _self: {})
+    now = datetime.now(UTC).isoformat()  # not the time of the import: other tests can run for minutes in between
+    steps = [{**item, "detail": {**item["detail"], "observed_at": now}} for item in steps]
     folder = tmp_path / "flows" / "chat"
     folder.mkdir(parents=True)
     (folder / "CHAT_E2E_RESULT.json").write_text(json.dumps({"steps": [{"step": scenarios.ORIGIN, "status": "PASS"}, *steps]}), encoding="utf-8")
