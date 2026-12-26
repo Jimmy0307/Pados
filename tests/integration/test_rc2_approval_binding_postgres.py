@@ -161,6 +161,23 @@ def test_the_slower_of_two_decisions_is_refused_as_stale(
     assert control_service.get_approval(session, approval)["status"] == "APPROVED"
 
 
+@pytest.mark.parametrize("reason", ["", "looks right"])
+def test_the_same_decision_sent_again_gives_the_same_answer(session: Session, tmp_path: Path, reason: str) -> None:
+    """The first answer was lost on its way, so the client sends the same request with the same key again."""
+    project = _project(session, tmp_path)
+    approval = _approval(session, project, _subject(project, _request(session, project), RC1_OPERATIONS), status="PENDING")
+
+    def decide(status: str = "APPROVED", why: str = reason, key: str = "decision-key-1") -> dict[str, object]:
+        return control_service.decide_approval(session, approval, version=1, status=status, reason=why, idempotency_key=key)
+
+    first = decide()
+    assert decide() == first
+    for other in ({"key": "decision-key-2"}, {"status": "REJECTED"}, {"why": "another reason"}):
+        with pytest.raises(ValueError, match="approval is not pending"):
+            decide(**other)
+    assert control_service.get_approval(session, approval) == first
+
+
 def _route(approval_id: str, capability: str, *, command_id: str | None = None, risk: str = "LOW",
            surface: str = "CONTROL_API", step_sequence: int | None = None) -> RouteRequest:
     return RouteRequest(approval_id=approval_id, capability_id=CapabilityId(capability),

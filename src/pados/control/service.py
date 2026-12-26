@@ -282,11 +282,12 @@ def decide_approval(
 
         ttl_seconds = get_settings().approval_ttl_seconds
     current = get_approval(session, approval_id)
+    marker = idempotency_key if not reason else f"{idempotency_key}: {reason}"  # as the first request stored it
     if not governed_result_decision and _backs_a_result_candidate(session, approval_id):
         _LOG.warning("control.approval.refused", outcome="rejected", error_code=RESULT_ACCEPTANCE_REQUIRES_STEP_UP)
         raise PermissionError(RESULT_ACCEPTANCE_REQUIRES_STEP_UP)
     if current["status"] != "PENDING":
-        if current.get("decision_reason") == idempotency_key:
+        if current.get("decision_reason") == marker and current["status"] == status:
             return current
         raise ValueError("approval is not pending")
     current_version = current["version"]
@@ -303,7 +304,7 @@ def decide_approval(
             "id": approval_id,
             "version": version,
             "status": status,
-            "decision_reason": idempotency_key if not reason else f"{idempotency_key}: {reason}",
+            "decision_reason": marker,
             **({"ttl_seconds": ttl_seconds} if lifecycle else {}),
         },
     ).mappings().one_or_none()
