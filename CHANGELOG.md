@@ -191,6 +191,7 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - **Fixed:** when another program took a program file while the uninstaller deleted the data, the log said "the program is removed now" and then that
   nothing of the program was removed. Only the second is said now. When all data was deleted and only the program could not go, that is said, too.
 - **Fixed:** when `config` in the data folder is a link to another folder, "delete the data" also deleted the file `pados.env` behind it. Only the link goes now.
+- **Fixed:** a damaged list of program files with a name that is no text was reported with broken characters; the list itself is named now.
 - **Fixed:** the setup called a disk full that has more free space than 2,000,000,000 MB, as a network share can report.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.

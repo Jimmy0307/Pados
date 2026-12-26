@@ -111,7 +111,10 @@ static Problem compare(HANDLE file, const Entry *entry, unsigned char *buffer) {
 
 static Problem check_entry(const Work *work, const Entry *entry, unsigned char *buffer, wchar_t *name) {
     wchar_t path[MAX_PATH];
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entry->path, -1, name, TEXT_MAX)) return LIST_DAMAGED;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entry->path, -1, name, TEXT_MAX)) {
+        StringCchCopyW(name, TEXT_MAX, LIST_NAME); /* what a conversion that failed leaves there is no text */
+        return LIST_DAMAGED;
+    }
     for (wchar_t *at = name; *at; at++)
         if (*at == L'/') *at = L'\\';
     if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", work->root, name))) return PATH_TOO_LONG;

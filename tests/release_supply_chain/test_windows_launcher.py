@@ -4,6 +4,7 @@ Windows, and end what does not end by itself. ``guard`` watches the windows and 
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -127,6 +128,19 @@ def test_a_changed_list_is_no_list(program: Path) -> None:
         assert made.run(program / "pados-run.exe", "check").returncode == 40
     listed.unlink()
     assert made.run(program / "pados-run.exe", "check").returncode == 40
+
+
+def test_a_name_that_is_no_text_is_a_damaged_list(program: Path) -> None:
+    """The list proves itself, and one of its names is not UTF-8. The answer names the list, and not what was in the memory before."""
+    listed = program / "pados-files.txt"
+    lines = listed.read_bytes().splitlines(keepends=True)[:-1]
+    entry = next(number for number, line in enumerate(lines) if line.endswith(b" LICENSE\n") or line.endswith(b"version.txt\n"))
+    text = b"".join([*lines[:entry], lines[entry][:-2] + b"\xff\xfe\n", *lines[entry + 1:]])
+    listed.write_bytes(text + b"end " + hashlib.sha256(text).hexdigest().encode() + b"\n")
+    for _ in range(5):
+        done = made.run(program / "pados-run.exe", "stop", "--json")
+        answer = json.loads(done.stdout)
+        assert (done.returncode, answer["code"], answer["file"]) == (40, "FILE_LIST_DAMAGED", "pados-files.txt")
 
 
 def test_what_the_check_could_not_know_ends_without_a_window(program: Path) -> None:
