@@ -12,6 +12,7 @@ moves: evidence and research material stay where their records say they are.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import os
@@ -28,7 +29,9 @@ from pados.install import backup, backup_crypto, backup_encrypted
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import disk_code
 from pados.install.home import installed_home
-from pados.lifecycle import durable
+from pados.identity.private_folders import make_private_folder
+from pados.lifecycle import durable, held_tree
+from pados.lifecycle.fswalk import FsPolicyError
 
 _NAME = re.compile(r"^(?!\.)[\w.\- ]{1,120}(?<![. ])$")
 _MAX_LISTED = 200
@@ -164,14 +167,23 @@ def _copy(plan: dict[str, Any]) -> None:
     staged = target.with_name(f".{target.name}{backup_encrypted.PARTIAL}")
     if os.path.lexists(staged):
         raise BackupError("COLD_STORAGE_LEFTOVER")  # an interrupted move; the original is still in the backup folder
+    make_private_folder(staged)  # a backup that is not encrypted can be read by whoever can open its folder
     try:
+        if source.is_dir():
+            make_private_folder(staged / target.name)  # this one stays
         for item in plan["files"]:
             copy = staged / item["path"]
             copy.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(copy):
+                raise BackupError("COLD_STORAGE_NAMES_COLLIDE")
             shutil.copyfile(source.parent / item["path"], copy)
+            with contextlib.suppress(OSError):  # a disk without rights, such as FAT; Windows takes them from the folder
+                copy.chmod(0o600)
             _flush(copy)
             if _digest(copy) != item["sha256"]:
                 raise BackupError("COLD_STORAGE_COPY_MISMATCH")
+        if {path.relative_to(staged).as_posix() for path in _files(staged)} != {item["path"] for item in plan["files"]}:
+            raise BackupError("COLD_STORAGE_NAMES_COLLIDE")  # the disk joined two folders, or changed a name
         durable.flush_tree(staged)
         if os.path.lexists(target):  # POSIX would replace a file of this name without a word
             raise BackupError("BACKUP_DESTINATION_EXISTS")
@@ -189,17 +201,18 @@ def _delete_original(plan: dict[str, Any]) -> str | None:
     except OSError:
         return "COLD_STORAGE_NOT_DURABLE"
     try:
-        if _snapshot(source) != plan["files"] or _has_links(source):
+        known = held_tree.known_files(source)  # before they are read again: only the files that were checked are deleted
+        if _snapshot(source) != plan["files"] or known.keys() != {item["path"] for item in plan["files"]} or _has_links(source):
             return "ORIGINAL_CHANGED"
-    except (OSError, BackupError):
+    except (OSError, BackupError, FsPolicyError):
         return "ORIGINAL_CHANGED"
     try:
-        for item in plan["files"]:
-            (source.parent / item["path"]).unlink()
+        if not held_tree.unlink_known(source.parent, known):
+            return "ORIGINAL_NOT_DELETED"
         for directory, _, _ in os.walk(source, topdown=False):
             os.rmdir(directory)  # refuses when something appeared that nobody planned to delete
         durable.flush_directory(source.parent)
-    except OSError:
+    except (OSError, FsPolicyError):
         return "ORIGINAL_NOT_DELETED" if os.path.lexists(source) else None
     return None
 

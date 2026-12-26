@@ -6,16 +6,19 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from pados.config import Settings
+from pados.identity import private_folders
 from pados.install import backup, backup_crypto, backup_encrypted
 from pados.install.backup_errors import BackupError
-from pados.lifecycle import durable
+from pados.lifecycle import durable, held_tree
 from pados.operations import backup_sets
+from pados.lifecycle.fswalk import FileIdentity
 from tests.windows_links import create_link_or_skip
 
 CHEAP = backup_crypto.KdfCost(memory_kib=19 * 1024, iterations=1, lanes=1)
@@ -159,18 +162,100 @@ def test_a_backup_that_changes_during_the_move_is_kept(settings: Settings, tmp_p
 
 def test_only_planned_files_are_deleted(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A file that appears after the last check is still not deleted."""
-    source, original = _plain(tmp_path / "backups", "monday"), Path.unlink
+    source, original = _plain(tmp_path / "backups", "monday"), held_tree.unlink_known
     plan, late = backup_sets.plan_move(settings, "monday"), list[Path]()
 
-    def unlink(path: Path, missing_ok: bool = False) -> None:
-        if not late and path.is_relative_to(source):
-            late.append(_added(source))
-        original(path, missing_ok=missing_ok)
+    def unlink(root: Path, known: dict[str, FileIdentity]) -> bool:
+        late.append(_added(source))
+        return original(root, known)
 
-    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(held_tree, "unlink_known", unlink)
     result = backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
     assert (result["status"], result["reason"]) == ("COPIED_ORIGINAL_KEPT", "ORIGINAL_NOT_DELETED")
     assert late[0].read_text(encoding="utf-8") == "written during the move"
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_folder_that_is_exchanged_after_the_last_check_loses_nothing(settings: Settings, tmp_path: Path,
+                                                                       monkeypatch: pytest.MonkeyPatch, linked: bool) -> None:
+    source, outside = _plain(tmp_path / "backups", "monday"), tmp_path / "outside"
+    shutil.copytree(source / "files", outside)
+    plan, check = backup_sets.plan_move(settings, "monday"), backup_sets._has_links
+
+    def exchange(path: Path) -> bool:
+        found = check(path)
+        (source / "files").rename(tmp_path / "moved")
+        if linked:
+            create_link_or_skip(outside, source / "files", directory=True)
+        else:
+            outside.rename(source / "files")
+        return found
+
+    monkeypatch.setattr(backup_sets, "_has_links", exchange)
+    result = backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+    assert (result["status"], result["reason"]) == ("COPIED_ORIGINAL_KEPT", "ORIGINAL_NOT_DELETED")
+    assert ((outside if linked else source / "files") / "artifacts" / "a.txt").read_text(encoding="utf-8") == "evidence"
+    assert backup.verify(tmp_path / "cold" / "monday")["files"]
+
+
+def _case_sensitive(folder: Path) -> None:
+    if os.name == "nt" and subprocess.run(["fsutil.exe", "file", "setCaseSensitiveInfo", str(folder), "enable"], capture_output=True,
+                                          check=False).returncode:
+        pytest.skip("this Windows cannot make a case-sensitive folder")
+
+
+@pytest.mark.parametrize("names", [("Report.txt", "report.txt"), ("Notes/a.txt", "notes/b.txt")])
+def test_names_that_the_cold_disk_cannot_tell_apart_keep_the_original(settings: Settings, tmp_path: Path, names: tuple[str, str]) -> None:
+    """A backup of Linux on a USB disk: the second file would replace the first, and each one passed its own check."""
+    cold = Path(os.environ.get("PADOS_TEST_CASE_INSENSITIVE_FOLDER", str(tmp_path / "cold")))
+    if not (cold / "x").parent.joinpath("..", cold.name.upper()).exists():
+        pytest.skip("this file system tells names apart by case; name another folder with PADOS_TEST_CASE_INSENSITIVE_FOLDER")
+    source = tmp_path / "backups" / "monday"
+    source.mkdir()
+    _case_sensitive(source)
+    entries = []
+    for name in names:
+        (source / name).parent.mkdir(exist_ok=True)
+        (source / name).write_text(name, encoding="utf-8")
+        entries.append({"path": name, "size": len(name), "sha256": hashlib.sha256(name.encode()).hexdigest()})
+    (source / backup.MANIFEST).write_text(json.dumps({"schema": backup.SCHEMA, "databases": [], "files": entries, "left_out": {}}), encoding="utf-8")
+    (source / backup.SEAL).write_text(hashlib.sha256((source / backup.MANIFEST).read_bytes()).hexdigest(), encoding="ascii")
+    settings = settings.model_copy(update={"cold_storage_root": str(cold)})
+    plan = backup_sets.plan_move(settings, "monday")
+    with pytest.raises(BackupError, match="COLD_STORAGE_NAMES_COLLIDE"):
+        backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+    assert [(source / name).read_text(encoding="utf-8") for name in names] == list(names) and list(cold.iterdir()) == []
+
+
+@pytest.mark.parametrize("kind", ["PLAIN", "ENCRYPTED"])
+def test_other_accounts_cannot_read_what_lies_in_cold_storage(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              kind: str) -> None:
+    cold, seen, copy = tmp_path / "cold", list[bool](), shutil.copyfile
+    (_plain if kind == "PLAIN" else _encrypted)(tmp_path / "backups", "monday")
+    if os.name == "nt":
+        subprocess.run(["icacls.exe", str(cold), "/grant", "*S-1-5-32-545:(OI)(CI)R"], capture_output=True, check=True)
+    else:
+        cold.chmod(0o755)
+        previous = os.umask(0o022)
+
+    def private(path: Path) -> bool:
+        if os.name == "nt":
+            return ";;;BU)" not in private_folders.access_list(path)
+        inside = [path, *(item for item in path.parents if item.is_relative_to(cold) and item != cold)]
+        return any(not item.stat().st_mode & 0o077 for item in inside)
+
+    def copyfile(origin: Path, target: Path) -> None:
+        copy(origin, target)
+        seen.append(private(target))
+
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    try:
+        backup_sets.apply_move(settings, "monday", plan_hash=backup_sets.plan_move(settings, "monday")["plan_hash"])
+    finally:
+        if os.name != "nt":
+            os.umask(previous)
+    assert seen and all(seen)
+    assert all(private(path) for path in cold.rglob("*") if path.is_file())
 
 
 def test_the_copy_is_durable_before_the_original_goes(settings: Settings, tmp_path: Path,
@@ -208,6 +293,16 @@ def test_a_move_and_a_change_of_the_passphrase_exclude_each_other(settings: Sett
         backup_sets.apply_move(settings, "tuesday", plan_hash=plan["plan_hash"])
     assert source.exists() and list((tmp_path / "cold").iterdir()) == []
     assert [row["name"] for row in backup_sets.list_sets(tmp_path / "backups")["sets"]] == ["tuesday"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="POSIX deletes through the descriptor of the folder")
+def test_a_folder_cannot_be_exchanged_while_files_in_it_are_deleted(tmp_path: Path) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    with held_tree._held(tmp_path, ("a", "b")):
+        for folder in (tmp_path / "a" / "b", tmp_path / "a"):
+            with pytest.raises(PermissionError):
+                folder.rename(tmp_path / "moved")
+    (tmp_path / "a").rename(tmp_path / "moved")
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the POSIX half is fsync of a directory")
