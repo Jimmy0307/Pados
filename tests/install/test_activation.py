@@ -1,11 +1,16 @@
 """``pados restore --activate``: only the restored places change, the old file stays, it can be undone, and no permission moves."""
 import argparse
+import hashlib
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from pados.install import activation, backup_cli, config_edit
+from pados.config import Settings
+from pados.install import activation, backup, backup_cli, backup_places, backup_targets, config_edit
 from pados.install.backup_errors import BackupError
 from pados.install.envfile import ConfigFileError, parse_env_text
 from pados.install.home import config_file
@@ -130,3 +135,53 @@ def test_what_cannot_work_is_refused_before_anything_is_restored(home: Path, mon
     with pytest.raises(BackupError, match=code):
         backup_cli.run_restore(_arguments(home, **changes), lambda _: None)  # type: ignore[arg-type,return-value]
     assert _text(home) == OLD
+
+
+def _early_set(root: Path, stores: tuple[str, ...] = ("artifacts",), **more: Any) -> Path:
+    """What `pados backup` of the checkpoint before this release wrote: stores and files, and not where they lay."""
+    entries = []
+    for store in stores:
+        stored = root / "files" / store / "job" / "out.txt"
+        stored.parent.mkdir(parents=True)
+        stored.write_text("evidence", encoding="utf-8")
+        entries.append({"path": stored.relative_to(root).as_posix(), "bytes": 8, "sha256": hashlib.sha256(b"evidence").hexdigest()})
+    root.mkdir(exist_ok=True)
+    (root / backup.MANIFEST).write_text(json.dumps({
+        "schema": backup.SCHEMA, "created_at": "2026-12-23T00:00:00+00:00", "encrypted": False, "stores": list(stores), "databases": [], "files": entries,
+        "left_out": {"links": {}, "missing_stores": [], "missing_databases": [], "project_workspaces": []}, **more}), encoding="utf-8")
+    (root / backup.SEAL).write_text(hashlib.sha256((root / backup.MANIFEST).read_bytes()).hexdigest(), encoding="ascii")
+    return root
+
+
+def test_a_backup_that_does_not_say_where_its_files_lay_is_not_put_to_use(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its databases go on naming the files in use, so the restored PADOS would work in the original ones."""
+    monkeypatch.setenv("PADOS_HOME", str(home))
+    monkeypatch.setattr(backup_cli, "refuse_while_running", lambda _settings: None)
+    monkeypatch.setattr(activation, "prepare", lambda *_: "CURRENT")
+    monkeypatch.setattr(backup_targets, "new_targets", lambda *_, **__: pytest.fail("nothing may be made"))
+    source = _early_set(tmp_path / "early")
+    with pytest.raises(BackupError, match="BACKUP_WITHOUT_PLACES"):
+        backup_cli.run_restore(_arguments(home, source=str(source)), lambda _args: Settings(_env_file=None))
+    assert _text(home) == OLD and not (home / "config" / activation.RECORD).exists()
+    said = backup_cli.message("BACKUP_WITHOUT_PLACES", backup_cli.RESTORE_FAILED)
+    assert "--files-to" in said and "--suffix" in said and "還原" in said
+
+
+def test_an_early_backup_can_still_be_taken_out(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @contextmanager
+    def targets(*_: Any, files_to: Path, **__: Any) -> Iterator[backup_targets.Targets]:
+        files_to.mkdir()
+        yield backup_targets.Targets({}, files_to)
+
+    monkeypatch.setattr(backup_targets, "new_targets", targets)
+    arguments = _arguments(home, activate=False, source=str(_early_set(tmp_path / "early")), suffix="old", files_to=str(tmp_path / "out"))
+    assert backup_cli.run_restore(arguments, lambda _args: Settings(_env_file=None))["status"] == "RESTORED"
+    assert (tmp_path / "out" / "artifacts" / "job" / "out.txt").read_text(encoding="utf-8") == "evidence"
+
+
+def test_only_stored_files_without_a_place_stop_an_activation() -> None:
+    files = [{"path": "files/artifacts/a"}, {"path": "files/owner-settings/settings.json"}, {"path": "files/corpus-operator/b"}]
+    place = {"artifacts": {"was": "/a", "store": "artifacts", "folder": "."}}
+    assert backup_places.stores_without_a_place({"files": files}) == ["artifacts"]
+    assert backup_places.stores_without_a_place({"files": files, "places": place}) == []
+    assert backup_places.stores_without_a_place({"files": []}) == []

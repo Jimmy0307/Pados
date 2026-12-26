@@ -77,6 +77,13 @@ def checked_places(manifest: dict[str, Any]) -> dict[str, dict[str, str]]:
     return {str(name): dict(place) for name, place in places.items()}
 
 
+def stores_without_a_place(manifest: dict[str, Any]) -> list[str]:
+    """Stores with saved files whose place is not recorded: an early backup. Its databases name the files where they lay then, and
+    nobody can say which of the restored files is meant."""
+    saved = {str(item["path"]).split("/")[1] for item in manifest["files"] if str(item["path"]).startswith("files/")}
+    return sorted(saved & SETTINGS_OF_STORES.keys() - manifest.get("places", {}).keys())
+
+
 def _new_place(files: Path, place: dict[str, str]) -> Path:
     store = files / place["store"]
     target = store / place["folder"]

@@ -134,8 +134,9 @@ def run_backup(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, A
 def _restore(args: argparse.Namespace, settings: Settings, suffix: str, files_to: Path) -> dict[str, Any]:
     source, tools = Path(args.source), backup.Tools(args.pg_bin)
     if backup_encrypted.is_encrypted(source):
-        return backup_encrypted.restore(settings, source, _existing_key(args), suffix=suffix, files_to=files_to, tools=tools)
-    return backup.restore(settings, source, suffix=suffix, files_to=files_to, tools=tools)
+        return backup_encrypted.restore(settings, source, _existing_key(args), suffix=suffix, files_to=files_to, tools=tools,
+                                        to_activate=args.activate)
+    return backup.restore(settings, source, suffix=suffix, files_to=files_to, tools=tools, to_activate=args.activate)
 
 
 def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, Any]:

@@ -194,12 +194,13 @@ def _verified(opened: _Opened) -> dict[str, Any]:
 
 
 def restore(settings: Settings, source: Path, secret: Secret, *, suffix: str, files_to: Path,
-            tools: Tools | None = None) -> dict[str, Any]:
+            tools: Tools | None = None, to_activate: bool = False) -> dict[str, Any]:
     """Restore into ``<database>_<suffix>`` and a new directory, like ``backup.restore``."""
     backup_targets.check_suffix(suffix)
     client = tools or Tools()
     with _open(source, secret) as opened:
         manifest = _verified(opened)
+        backup.check_use(manifest, to_activate=to_activate)
         pending = {str(item["path"]): item for item in (*manifest["databases"], *manifest["files"])}
         with backup_targets.new_targets(settings, client, manifest, suffix=suffix, files_to=files_to) as targets:
             for entry in opened.entries():
