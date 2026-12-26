@@ -126,9 +126,12 @@ class Journey(continuous.Journey):
         self.must("08_key_registered_and_waiting", str(made.get("command", "")).startswith("pados key confirm key_")
                   and made.get("listing_has_code") is False, **made)
         key_id = made["command"].split()[-1]
-        code, _ = self.app.pados("key_confirm_without_a_person", "key", "confirm", key_id, check=False)
-        wrong = self.terminal("AAAA-AAAA", "key", "confirm", key_id).returncode
-        self.must("09_no_program_and_no_wrong_code_confirms_it", code != 0 and wrong != 0, without_terminal=code, wrong_code=wrong)
+        shown = "key_confirm_without_a_person"
+        code, _ = self.app.pados(shown, "key", "confirm", key_id, check=False)
+        wrong = self.terminal("AAAA-AAAA", "key", "confirm", key_id)
+        said = (self.run.out / f"{shown}.log").read_text(encoding="utf-8")
+        self.must("09_no_program_and_no_wrong_code_confirms_it", code == wrong.returncode == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in said
+                  and "CONFIRMATION_MISMATCH" in wrong.stderr, without_terminal=code, wrong_code=wrong.returncode)
         right = self.terminal(made["code"], "key", "confirm", key_id).returncode
         self.must("10_confirmed_at_the_terminal", right == 0 and self.chromium.do("ready")["ok"], exit=right,
                   terminal="SIMULATED: the script puts the code from the page where a person types it")
@@ -184,7 +187,7 @@ class Journey(continuous.Journey):
         finally:
             listener.terminate()
             listener.wait(timeout=30)
-        self.must("15_remote_console_set_up_and_started_with_the_same_key", public.returncode != 0 and bool(access)
+        self.must("15_remote_console_set_up_and_started_with_the_same_key", public.returncode != 0 and "ADDRESS_NOT_PRIVATE" in public.stderr and bool(access)
                   and stopped["state"] == "STOPPED" and state["state"] == "RUNNING" and state["keys"] == 2 and pages == [200, 404]
                   and signed == 200 and beside.returncode != 0 and "REMOTE_LOCALHOST_NAME_TAKEN" in beside.stderr
                   and opened.get("frame") == "DENY" and opened.get("address") == "[::1]", beside_a_foreign_program=beside.returncode,
@@ -254,11 +257,12 @@ class Journey(continuous.Journey):
 
 def leaks(journey: Journey) -> None:
     known = {value for values in journey.ctx.secrets_seen.values() for value in values if value}
-    for path in (journey.app.home / "logs").glob("*"):
+    logs = [path for path in (journey.app.home / "logs").glob("*") if path.stat().st_size]
+    for path in logs:
         shutil.copy2(path, journey.run.out / f"server-{path.name}")
     files = [p for p in journey.run.out.rglob("*") if p.is_file()]
     found = sorted({p.name for p in files for value in known if value in p.read_text("utf-8", "replace")})
-    journey.run.record("19_no_secret_in_logs_or_evidence", not found, files=len(files), found=found)
+    journey.run.record("19_no_secret_in_logs_or_evidence", bool(known) and bool(logs) and not found, files=len(files), server_logs=len(logs), found=found)
 
 
 def report(args: argparse.Namespace, run: dogfood.Run, started: float) -> bool:

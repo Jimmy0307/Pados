@@ -47,6 +47,7 @@ sys.path.insert(0, str(HERE))
 import continuous_e2e as continuous  # noqa: E402 - the installed command
 import identity_e2e as identity  # noqa: E402 - shared helpers
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers
+import model_place  # noqa: E402 - where a local model ran
 from scenario_steps import SCENARIOS, STEPS, Proof, Step  # noqa: E402
 
 CONTRACT = "pados.product-scenarios.v1"
@@ -64,6 +65,7 @@ class Flow:
     shared: bool = False
     browser: bool = True
     needs: tuple[str, ...] = ()
+    asks_ollama: bool = False  # then its result must say where the model ran
 
 
 # In the order in which they run: first the first day of an owner in one installation, then the flows with data of their own.
@@ -72,8 +74,10 @@ FLOWS: Mapping[str, Flow] = {
     "map": Flow("work_map_resources_e2e.py", shared=True),
     "background": Flow("background_run_e2e.py", shared=True),
     "knowledge": Flow("knowledge_e2e.py", shared=True),
+    "meaning": Flow("meaning_e2e.py", ("--model-root", "{model_root}"), shared=True, needs=("model_root",)),
     "research": Flow("research_schedule_e2e.py", shared=True),
-    "chat": Flow("chat_e2e.py", ("--profile", "{profile}"), shared=True, needs=("profile",)),
+    "chat": Flow("chat_e2e.py", ("--profile", "{profile}"), shared=True, needs=("profile",), asks_ollama=True),
+    "picture": Flow("picture_e2e.py", ("--profile", "{profile}"), needs=("profile",), asks_ollama=True),
     "work": Flow("work_management_e2e.py"),
     "engine": Flow("engine_e2e.py", browser=False),
     "factory": Flow("factory_e2e.py", browser=False),
@@ -84,7 +88,7 @@ FLOWS: Mapping[str, Flow] = {
     "device": Flow("device_e2e.py"),
     "phone": Flow("remote_phone_e2e.py"),
     "continuous": Flow("continuous_e2e.py", ("--tarballs", "{packages}", "--profile", "{profile}", "--prefix", "{prefix}"), browser=False,
-                       needs=("profile",)),
+                       needs=("profile",), asks_ollama=True),
     "accept": Flow("accept_e2e.py", ("--tarballs", "{packages}", "--prefix", "{prefix}"), browser=False),
 }
 _WITHOUT_POSTGRES = {"gateway"}
@@ -187,6 +191,17 @@ class Ollama:
         self.stop()
         raise RuntimeError("the Ollama of this run did not start")
 
+    def processes(self) -> dict[int, float]:
+        """The processes of this Ollama and when each began."""
+        import psutil
+
+        found: dict[int, float] = {}
+        with contextlib.suppress(psutil.NoSuchProcess):
+            for item in [psutil.Process(self.process.pid), *psutil.Process(self.process.pid).children(recursive=True)]:
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    found[item.pid] = item.create_time()
+        return found
+
     def stop(self) -> None:
         end_tree(self.process)
 
@@ -212,7 +227,8 @@ class Scenarios:
         self.cluster = dogfood.Cluster(args.pg_bin, self.root, identity.free_port())
         self.ollama: Ollama | None = None
         self.values = {"packages": str(args.packages), "prefix": str(self.root / "prefix"), "gguf": str(args.gguf or ""),
-                       "llama_server": str(args.llama_server or ""), "profile": ""}
+                       "llama_server": str(args.llama_server or ""), "profile": "",
+                       "model_root": str(args.model_root.resolve()) if args.model_root else ""}
         self.results: dict[str, dict[str, str]] = {}
         self.flows: dict[str, dict[str, Any]] = {}
         self.program: dict[str, str] = {}
@@ -306,14 +322,32 @@ class Scenarios:
         files = sorted(folder.glob("*_RESULT.json"))
         document = json.loads(files[0].read_text(encoding="utf-8")) if files else {}
         self.results[name] = results_of(document)
+        place = self.place(flow, document, time.time() - seconds - 2)
+        if place.get("refused"):  # words about another process or model prove nothing about this run
+            self.results[name][model_place.STEP] = FAILED
         after = self.installed_files()
         changed = sorted(key for key in self.program.keys() | after.keys() if self.program.get(key) != after.get(key))
-        if changed or self.results[name].get(ORIGIN) == FAILED:  # nothing that this flow showed counts any more
+        if changed or self.results[name].get(ORIGIN) != PASS:  # nothing that this flow showed counts any more, also when it does not say
             self.results[name] = dict.fromkeys(self.results[name], FAILED)
         failed = [step for step, state in self.results[name].items() if state == FAILED]
-        return {"state": PASS if code == 0 and not changed and files else FAILED, "exit": code, "seconds": seconds,
+        proven = code == 0 and not changed and bool(files) and not failed and self.results[name].get(ORIGIN) == PASS
+        return {"state": PASS if proven else FAILED, "exit": code, **({"model_place": place} if place else {}), "seconds": seconds,
                 "started_with": "pados up, in the one shared installation" if flow.shared else "the installed program, with data of its own",
                 "result_sha256": sha256(files[0]) if files else None, "failed_steps": failed, "program_files_changed": changed[:20]}
+
+    def place(self, flow: Flow, document: Mapping[str, Any], started: float) -> dict[str, Any]:
+        """Where the model of this flow ran, from its result, and whether that is about the Ollama and the model of this run."""
+        if not flow.asks_ollama:
+            return {}
+        said = [item for item in document.get("steps", []) if item.get("step") == model_place.STEP]
+        if not said or self.ollama is None:
+            return {"refused": "NOT_SAID"}
+        profile = json.loads(Path(self.values["profile"]).read_text(encoding="utf-8"))["profile"]["artifact"]
+        detail = dict(said[-1].get("detail") or {})
+        refused = model_place.not_of_this_run(detail, servers=self.ollama.processes(), model=str(profile["artifact_ref"]),
+                                              digest=str(profile["manifest_digest"]), started=started, ended=time.time())
+        return {**{key: detail.get(key) for key in ("source", "model", "digest", "size_bytes", "size_vram_bytes", "ran_on", "pid", "observed_at",
+                                                    "page_says", "why")}, "refused": refused}
 
     def close(self) -> None:
         with contextlib.suppress(Exception):
@@ -358,6 +392,7 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--ollama", type=Path, help="the ollama program; it is started on a port of its own")
     parser.add_argument("--ollama-models", type=Path, help="a folder of models for that Ollama, never the owner's own")
     parser.add_argument("--ollama-model", help="the name of a small model in it")
+    parser.add_argument("--model-root", type=Path, help="a folder with the installed embedding model, for the search by meaning; it is only read")
     parser.add_argument("--tesseract", type=Path, help="an installed Tesseract with English, for the scan; without it that step is NOT_RUN")
     parser.add_argument("--setup-evidence", type=Path, help="evidence of packages/installer/acceptance/run.py for the same packages")
     parser.add_argument("--real-worker", choices=("claude",), help="scenario 3 with the installed Claude Code: a call to a cloud model")

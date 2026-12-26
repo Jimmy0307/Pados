@@ -199,7 +199,7 @@ def adapter_steps(run: Run, sim: Sim, contract_doc: dict[str, Any], receipts: Pa
 
     lines = [json.loads(line) for path in receipts.glob("*.jsonl") for line in path.read_text("utf-8").splitlines()]
     content_free = not any("Synthetic E2E probe" in json.dumps(item) or "SIMULATED" in json.dumps(item) for item in lines)
-    run.record("receipt_for_every_attempt", len(lines) == len(recorder.recent(10_000)) and content_free
+    run.record("receipt_for_every_attempt", 0 < len(lines) == len(recorder.recent(10_000)) and content_free
                and all(item["semantic_authority"] is False for item in lines), receipts=len(lines))
 
 
@@ -296,9 +296,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - a linear, rec
                                  headers)
         view = diagnosed.get("provider", {}) if status == 200 else {}
         run.record("routes_diagnostics_two_levels", view.get("reachability", {}).get("state") == "REACHABLE"
-                   and all(m["governance"] == "NOT_MEASURED" for m in view.get("models", []))
+                   and bool(view.get("models")) and all(m["governance"] == "NOT_MEASURED" for m in view.get("models", []))
                    and key not in json.dumps(diagnosed),
-                   checks=[(c["check"], c["status"]) for c in view.get("checks", [])])
+                   models=len(view.get("models", [])), checks=[(c["check"], c["status"]) for c in view.get("checks", [])])
         if args.playwright:
             spec_env = {**server_env, "PADOS_E2E_PROVIDERS_LIVE": "1", "PADOS_E2E_CONTROL_VALUE": operator,
                         "PADOS_E2E_SIM_URL": f"http://127.0.0.1:{sim.port}", "PADOS_WEB_BACKEND_URL": base,
@@ -310,7 +310,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - a linear, rec
                                      "--reporter=list"], cwd=REPO / "web", env=spec_env, capture_output=True,
                                     text=True, encoding="utf-8", errors="replace", timeout=900, check=False)
             (out / "playwright.log").write_text(result.stdout + result.stderr, encoding="utf-8")
-            run.record("playwright_live_providers_page", result.returncode == 0 and " passed" in result.stdout,
+            run.record("playwright_live_providers_page", result.returncode == 0 and " passed" in result.stdout
+                       and " skipped" not in result.stdout,
                        tail=result.stdout.strip().splitlines()[-3:])
     except Exception as exc:  # noqa: BLE001 - every failure is reported
         run.record("harness_error", False, error=f"{type(exc).__name__}:{str(exc)[:300]}")

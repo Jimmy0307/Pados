@@ -162,10 +162,11 @@ def settings_rules(ctx: identity.Context, work: Work) -> None:
     body = {"value": "DEBUG", "expected_revision": before["revision"]}
     session_http, _ = work.call("PUT", LOG_LEVEL, body)
     saved_http, saved = operator.call("PUT", LOG_LEVEL, body)
-    stale_http, _ = operator.call("PUT", LOG_LEVEL, body)
-    invalid_http, _ = operator.call("PUT", LOG_LEVEL, {"value": "LOUD", "expected_revision": saved.get("revision")})
+    stale_http, stale = operator.call("PUT", LOG_LEVEL, body)
+    invalid_http, invalid = operator.call("PUT", LOG_LEVEL, {"value": "LOUD", "expected_revision": saved.get("revision")})
     ctx.run.record("settings_change_needs_the_control_token_and_the_revision", session_http == 403 and saved_http == 200
-                   and saved["restart_required"] is True and stale_http == 409 and invalid_http in {409, 422},
+                   and saved["restart_required"] is True and stale_http == 409
+                   and "SETTINGS_CHANGED_SINCE_READ" in json.dumps(stale) and invalid_http == 422 and "SETTING_VALUE_INVALID" in json.dumps(invalid),
                    session_http=session_http, saved_http=saved_http, stale_http=stale_http, invalid_http=invalid_http)
 
 

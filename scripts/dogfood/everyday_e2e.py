@@ -80,8 +80,9 @@ def project_order(run: dogfood.Run, plan: planning.Plan) -> None:
     shown = [row["id"] for row in today["portfolio"]]
     turned = plan.call("POST", path, {"order": shown[::-1], "expected": shown})
     stale = plan.call("POST", path, {"order": shown, "expected": shown})
+    kept = [row["id"] for row in plan.call("GET", f"/control/today?day={planning.day(0)}")[1]["portfolio"]]
     days = [row["date"] for row in today["conflicts"]["same_day"]]
-    run.record("the_order_is_a_persons_and_the_dates_collide", [row["id"] for row in turned[1]["portfolio"]] == shown[::-1]
+    run.record("the_order_is_a_persons_and_the_dates_collide", len(shown) > 1 and kept == shown[::-1] and [row["id"] for row in turned[1]["portfolio"]] == shown[::-1]
                and stale[0] == 409 and planning.day(2) in days, stale=stale[0], days=days)
 
 

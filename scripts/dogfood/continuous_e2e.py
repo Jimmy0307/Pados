@@ -27,6 +27,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from datetime import UTC, datetime
@@ -39,6 +40,7 @@ import identity_e2e as identity  # noqa: E402 - shared helpers (unchanged)
 import installation  # noqa: E402 - shared helpers
 import knowledge_e2e as knowing  # noqa: E402 - shared helpers (unchanged)
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers (unchanged)
+import model_place  # noqa: E402 - where the model ran
 import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
 import work_management_e2e as working  # noqa: E402 - shared helpers (unchanged)
 
@@ -128,7 +130,9 @@ class Journey:
         chosen = [p for p in packages if "cli" in p.name or identity_platform() in p.name]
         digests = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in chosen}
         if self.app.script.is_file():  # --prefix: scenarios.py has installed these packages
-            self.must("01_installed_offline_from_the_packages", True, packages=digests, installed_by="scenarios.py")
+            other, compared = not_from(chosen, self.app.script.parents[2])
+            self.must("01_installed_offline_from_the_packages", len(chosen) == 2 and compared > 0 and not other, packages=digests,
+                      installed_by="scenarios.py", files_compared=compared, other=other[:20])
             return
         done = self.run.command("npm_install", ["npm.cmd" if WINDOWS else "npm", "install", "-g", "--prefix", str(self.root / "prefix"),
                                                 "--offline", "--no-audit", "--no-fund", *map(str, chosen)], dict(os.environ))
@@ -145,7 +149,7 @@ class Journey:
         up, _ = self.app.pados("up_first", "up", "--json")
         doctor, health = self.app.pados("doctor", "doctor", "--json", check=False)
         self.must("02_initialized_and_started", report["database"]["status"] == "CURRENT" and up == 0
-                  and health.get("status") != "BLOCKED", database=report["database"]["status"], doctor=health.get("status"),
+                  and health.get("status") in {"PASS", "WARNING"} and doctor == 0, database=report["database"]["status"], doctor=health.get("status"),
                   doctor_exit=doctor)
 
     def pair(self) -> None:
@@ -205,13 +209,15 @@ class Journey:
         self.chat = chatting.Chat(self.browser, self.args.api_port, self.project_id, self.model_ref)
         self.restart("model_registered")
         before = self.chat.usable()
-        refused, _ = self.chat.ask(self.chat.conversation("Too early"), "Hello?")
+        refused, why = self.chat.ask(self.chat.conversation("Too early"), "Hello?")
         self.app.python("model_authorize_fixture", AUTHORIZE, str(self.app.home), self.model_ref, self.project_id)
         self.restart("model_authorized")
-        self.must("08_model_registered_then_authorized", not before and refused == 409 and self.chat.usable(),
+        self.must("08_model_registered_then_authorized", not before and refused == 409
+                  and why["error"]["code"] == "MODEL_NOT_AUTHORIZED" and self.chat.usable(),
                   model=self.model_ref, authorized_by="TEST_FIXTURE_IN_DISPOSABLE_INSTALLATION")
 
     def talk(self) -> None:
+        watch = model_place.Watch(self.app.env, json.loads(self.args.profile.read_text(encoding="utf-8"))["profile"])
         self.conversation = self.chat.conversation("Stock count")
         status, asked = self.chat.ask(self.conversation, QUESTION, ("plan.md",))
         seen = self.chat.follow(asked["message"]["id"]) if status == 200 else {"message": None, "pieces": 0, "text": ""}
@@ -221,6 +227,8 @@ class Journey:
                   and done["label"] == "UNVERIFIED_MODEL_OUTPUT" and done["usage"]["output_basis"] == "MEASURED",
                   http=status, answer=done["content"], usage=done["usage"], pieces=seen["pieces"])
         self.answer = done["content"]
+        if not watch.record(self.run, self.chat.call("GET", "/control/models")[1]["models"]):
+            raise StepFailed(model_place.STEP)
 
     # --- plan, approval, execution, evidence -------------------------------------------------------------------------
 
@@ -305,7 +313,7 @@ class Journey:
         self.app.pados("down_backup", "down", "--json")
         code, _ = self.app.pados("backup", "backup", "--to", str(self.sealed), "--encrypt", *common, check=False)
         self.must("17_encrypted_backup_made", running != 0 and refused.get("code") == "SERVICES_RUNNING" and code == 0
-                  and self.sealed.is_file(), refused_while_running=refused.get("code"), exit=code,
+                  and self.sealed.is_file() and is_sealed(self.sealed), refused_while_running=refused.get("code"), exit=code,
                   bytes=self.sealed.stat().st_size if self.sealed.is_file() else 0)
 
     def restore(self) -> None:
@@ -378,6 +386,32 @@ class Journey:
 
 def identity_platform() -> str:
     return "win32-x64" if WINDOWS else "linux-x64"
+
+
+def not_from(packages: list[Path], modules: Path) -> tuple[list[str], int]:
+    """The files of the npm packages that are not installed as they are in them, and how many were compared."""
+    other, compared = [], 0
+    for path in packages:
+        with tarfile.open(path, "r:gz") as package:
+            manifest = package.extractfile("package/package.json")
+            folder = modules / str(json.loads(manifest.read())["name"]).rpartition("/")[2] if manifest else modules
+            for item in package:
+                content, installed = package.extractfile(item), folder / item.name.partition("/")[2]
+                if content is None:
+                    continue
+                compared += 1
+                if not installed.is_file() or installed.read_bytes() != content.read():
+                    other.append(f"{folder.name}/{item.name}")
+    return other, compared
+
+
+PLAIN = (b"PGDMP", b"pados.env", b"PADOS_DB_NAME", b"plan.md", b"PK\x03\x04")
+
+
+def is_sealed(path: Path) -> bool:
+    """The file says that it is an encrypted backup of PADOS, and nothing of what it holds can be read in it."""
+    data = path.read_bytes()
+    return data.startswith(b"PADOSBK1") and len(data) > 100_000 and not any(word in data for word in PLAIN[:-1]) and PLAIN[-1] not in data[:4096]
 
 
 def leaks(journey: Journey) -> None:

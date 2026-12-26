@@ -208,8 +208,10 @@ def formats(ctx: identity.Context, knowledge: Knowledge) -> dict[str, str]:
                       "ok": bool(evidence) and hit["anchor"]["kind"] == kind and word in evidence["quote"]}
     ctx.run.record("every_text_format_is_searchable_with_its_anchor", all(item["ok"] for item in seen.values()), files=seen)
     mode = knowledge.search("quokkafield")
-    ctx.run.record("search_mode_is_stated", mode["mode"] in {"HYBRID", "KEYWORD"} and mode["reranker"]["applied"] is False,
-                   mode=mode["mode"], semantic_unavailable=mode["semantic_unavailable"])
+    state = knowledge.call("GET")[1]["knowledge"]["embedding"]["state"]
+    expected = ("HYBRID", None) if state == "READY" else ("KEYWORD", state)  # the search and the page name the same reason
+    ctx.run.record("search_mode_is_stated", (mode["mode"], mode["semantic_unavailable"]) == expected and mode["reranker"]["applied"] is False,
+                   mode=mode["mode"], semantic_unavailable=mode["semantic_unavailable"], embedding=state)
     image = knowledge.finished(knowledge.upload("scan.png", b"\x89PNG\r\n\x1a\n" + b"0" * 64))
     ctx.run.record("image_without_an_engine_is_refused_honestly", image["error_code"] == "OCR_ENGINE_NOT_INSTALLED"
                    and image["retryable"] is True, code=image["error_code"], live_ocr="NOT_LIVE_VALIDATED")
@@ -257,10 +259,12 @@ def versions_and_relationships(ctx: identity.Context, knowledge: Knowledge, ids:
                    and bool(cites["evidence"]) and decided.get("status") == "CONFIRMED", created=created,
                    signal=cites and cites["signal"], decided_by=decided.get("decided_by"))
     again = knowledge.finished(knowledge.call("POST", "/reindex", {}))
-    ctx.run.record("reindex_finds_nothing_left_to_do", again["status"] == "SUCCEEDED"
-                   and again["outcome"] in {"REINDEXED", "KEYWORD_ONLY"}
-                   and again["progress"]["done"] == again["progress"]["total"],
-                   outcome=again["outcome"], progress=again["progress"])
+    embedding = knowledge.call("GET")[1]["knowledge"]["embedding"]
+    ready = embedding["state"] == "READY"  # without the model a reindex has nothing to do, and must say so
+    ctx.run.record("reindex_finds_nothing_left_to_do", again["status"] == "SUCCEEDED" and again["outcome"] == ("REINDEXED" if ready else "KEYWORD_ONLY")
+                   and again["progress"]["done"] == again["progress"]["total"] and embedding["index"]["passages"] > 0
+                   and embedding["index"]["indexed"] == (embedding["index"]["passages"] if ready else 0),
+                   outcome=again["outcome"], progress=again["progress"], embedding=embedding["state"], index=embedding["index"])
 
 
 def stored(ctx: identity.Context, args: argparse.Namespace, digest: str) -> tuple[int, int]:
@@ -317,8 +321,9 @@ def cancelled_by_hand(ctx: identity.Context, args: argparse.Namespace, knowledge
                   PADOS_E2E_LONG_FILE=str(path))
     if not args.playwright:
         return
-    titles = [str(item["title"]) for item in knowledge.call("GET", "/documents")[1]["documents"]]
-    found = knowledge.search("storage seeds cold room")["results"]
+    documents = knowledge.call("GET", "/documents")[1]["documents"]
+    titles, ids = [str(item["title"]) for item in documents], {item["id"] for item in documents if "storage-plan" in str(item["title"])}
+    found = [hit for hit in knowledge.search("storage seeds cold room")["results"] if hit["document_id"] in ids]  # other documents name seeds, too
     ctx.run.record("after_the_cancelled_import_the_second_one_is_there_once", sum("storage-plan" in title for title in titles) == 1
                    and bool(found), titles=titles, hits=len(found))
 
@@ -376,10 +381,12 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         ids = formats(ctx, first)
         shared = isolation(ctx, first, second, ids)
         versions_and_relationships(ctx, first, ids)
+        before = [(hit["evidence_id"], hit["quote"]) for hit in first.search("falconpage")["results"]]
         dogfood.stop_server(server)
         env = with_ocr(args, env)
         server = dogfood.start_server(run, env, args.api_port, "serve_knowledge_again")
-        run.record("knowledge_survives_a_restart", bool(first.search("falconpage")["results"]))
+        after = [(hit["evidence_id"], hit["quote"]) for hit in first.search("falconpage")["results"]]
+        run.record("knowledge_survives_a_restart", len(before) == 1 and "falconpage" in before[0][1] and after == before, before=before, after=after)
         removal(ctx, args, [(first, ids["study.md"]), (second, shared)])
         if args.playwright:
             playwright_live(ctx, args, names[1])
