@@ -378,6 +378,41 @@ def test_a_folder_with_a_file_of_somebody_else_is_refused(made: Installation) ->
         made.program.rmdir()
 
 
+@pytest.mark.parametrize("beside", [(), ("install.txt",), ("package.old/x.txt",)], ids=["alone", "with a list", "with an old folder"])
+def test_the_uninstaller_of_another_program_is_not_written_over(made: Installation, beside: tuple[str, ...]) -> None:
+    """The setup says so before it writes anything, also when the version information names another product."""
+    for source in (None, Path(os.environ["SYSTEMROOT"]) / "System32" / "where.exe"):
+        folder = made.program
+        folder.mkdir()
+        (folder / "uninstall.exe").write_bytes(source.read_bytes() if source else b"MZ of somebody else")
+        for name in beside:
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("mine", encoding="ascii")
+        before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        assert made.install("1.0.0") == 2 and str(folder) in made.reason(), made.reason()
+        assert {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()} == before and not made.registered()
+        shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("left", [
+    ("uninstall.exe",), ("install.txt",), ("install.txt", "uninstall.exe"), ("cut install.txt", "uninstall.exe"), ("cut install.txt", "pados-files.txt"),
+    ("install.txt", "broken uninstall.exe"),
+], ids=" and ".join)
+def test_what_is_left_of_pados_is_repaired_without_an_entry_in_windows(made: Installation, left: tuple[str, ...]) -> None:
+    assert made.install("1.0.0") == 0
+    for path in list(made.program.iterdir()):
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.name not in {name.split()[-1] for name in left}:
+            path.unlink()
+    for name in left:
+        if name.startswith(("cut", "broken")):
+            (made.program / name.split()[-1]).write_bytes(b"MZ" if name.startswith("broken") else b"")
+    _remove_entries(made.app)
+    assert made.install("2.0.0") == 0, made.reason()
+    assert _sound(made.program) and made.versions() == {"2.0.0"} and made.registered()
+
+
 def test_a_foreign_library_does_not_survive_an_upgrade_in_a_place_where_it_is_loaded(made: Installation) -> None:
     assert made.install("1.0.0") == 0
     beside_python, beside_pados = made.program / windows_program.PYTHON / "version.dll", made.program / "version.dll"

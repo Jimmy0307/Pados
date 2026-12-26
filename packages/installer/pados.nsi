@@ -331,7 +331,10 @@ Function CheckFolder
   Call SettleHome
   ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
   ${If} $R0 == $INSTDIR  ; also when its install.txt is lost
-  ${OrIf} ${FileExists} "$INSTDIR\install.txt"
+    Return
+  ${EndIf}
+  Call KnowPados
+  ${If} $R0 == "yes"
     Return
   ${EndIf}
   Call LookForForeignFiles
@@ -524,8 +527,8 @@ Function WriteFirst
   ${AndIf} ${FileExists} "$INSTDIR\uninstall.exe"
     Return
   ${EndIf}
+  Call WriteRecord  ; first: it proves whose the other one is, also when that is cut
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  Call WriteRecord
   Call WriteUninstallEntry
 FunctionEnd
 

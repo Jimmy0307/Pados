@@ -7,7 +7,51 @@
     StrCpy $R3 "ours"
   ${EndIf}
 !macroend
+; $Owner = "PADOS" when uninstall.exe is one of PADOS: every one of them says so in its version information. Many products have a file of
+; this name. One that goes at this moment (its uninstaller has just ended) is no obstacle either.
+Var Owner
+Function WhoseUninstaller
+  StrCpy $Owner "PADOS"
+  ${For} $0 1 10  ; a virus scanner can hold it for a moment
+    ${IfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+      Return
+    ${EndIf}
+    System::Call '$SYSDIR\version.dll::GetFileVersionInfoSizeW(w "$INSTDIR\uninstall.exe", p 0) i .r1'
+    ${If} $1 <> 0
+      ${ExitFor}
+    ${EndIf}
+    Sleep 300
+  ${Next}
+  StrCpy $Owner ""
+  ${If} $1 = 0
+    Return
+  ${EndIf}
+  System::Alloc $1
+  Pop $2
+  System::Call '$SYSDIR\version.dll::GetFileVersionInfoW(w "$INSTDIR\uninstall.exe", i 0, i r1, p r2) i .r0'
+  ${If} $0 <> 0
+    System::Call '$SYSDIR\version.dll::VerQueryValueW(p r2, w "\StringFileInfo\040904b0\ProductName", *p .r3, *i .r4) i .r0'
+    ${If} $0 <> 0
+    ${AndIf} $4 > 0
+      System::Call 'kernel32::lstrcpynW(w .s, p r3, i 64) p'
+      Pop $Owner
+    ${EndIf}
+  ${EndIf}
+  System::Free $2
+FunctionEnd
+
+; $R0 = "yes" when a list of files or a complete record of PADOS is in $INSTDIR. Other products have an install.txt, too.
+Function KnowPados
+  StrCpy $R0 "complete"
+  Call ReadRecord
+  StrCpy $R0 $R1
+  ${If} ${FileExists} "$INSTDIR\pados-files.txt"
+    StrCpy $R0 "yes"
+  ${EndIf}
+FunctionEnd
+
 Function LookForForeignFiles
+  Call WhoseUninstaller
   StrCpy $R0 ""
   FindFirst $R1 $R2 "$INSTDIR\*.*"
   ${DoWhile} $R2 != ""
@@ -18,7 +62,6 @@ Function LookForForeignFiles
     StrLen $R4 $R2
     ${If} $R2 == "."
     ${OrIf} $R2 == ".."
-    ${OrIf} $R2 == "uninstall.exe"
     ${OrIf} $R2 == "pados-start.log"
     ${OrIf} $R2 == "node.old"  ; an old folder that could not be deleted completely
     ${OrIf} $R2 == "cli.old"
@@ -28,6 +71,15 @@ Function LookForForeignFiles
     ${OrIf} $R2 == "setup.switch"
     ${OrIf} $R2 == "setup.lock"  ; it goes when the last program that looks at it closes it, for example a virus scanner
       StrCpy $R3 "ours"
+    ${ElseIf} $R2 == "uninstall.exe"
+      ${If} $Owner == "PADOS"
+        StrCpy $R3 "ours"
+      ${EndIf}
+    ${ElseIf} $R2 == "install.txt"  ; one that is cut, beside the uninstaller
+      ${If} $Owner == "PADOS"
+      ${AndIf} ${FileExists} "$INSTDIR\uninstall.exe"
+        StrCpy $R3 "ours"
+      ${EndIf}
     ${ElseIf} $R3 == "new-"
     ${AndIf} $R4 = 12
     ${AndIf} ${FileExists} "$INSTDIR\$R2\*.*"
