@@ -11,7 +11,7 @@ import stat
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -206,6 +206,68 @@ def _held_after_the_look(one: Installation, name: str) -> Iterator[None]:
         taking.join()
         for handle in handles:
             handle.close()
+
+
+@contextlib.contextmanager
+def _while_pados_is_asked(one: Installation, start: Callable[[], Callable[[], None]]) -> Iterator[None]:
+    """``start`` runs after the first look of the uninstaller, when PADOS is asked to delete the data; what it returns runs at the end."""
+    asked, ends = one.home.with_name(f"{one.home.name}.asked"), []
+
+    def wait() -> None:
+        last = time.monotonic() + 120
+        while not asked.exists() and time.monotonic() < last:
+            time.sleep(0.02)
+        ends.append(start())
+
+    waiting = threading.Thread(target=wait)
+    waiting.start()
+    try:
+        yield
+    finally:
+        waiting.join()
+        for end in ends:
+            end()
+        asked.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize(("how", "state", "after"), [
+    ("kept", SAFE, "The data is kept|但資料會保留"), ("broken", SAFE, KEPT), ("part", PART, REST), ("rest", GONE, "data was deleted|資料已刪除")])
+def test_a_file_that_is_taken_during_the_deletion_is_found_before_anybody_says_removed(filled: Installation, how: str, state: str,
+                                                                                      after: str) -> None:
+    (filled.home / "models").mkdir()
+    with _while_pados_is_asked(filled, lambda: _hold(filled, "node/version.txt").close):
+        code, said = _delete(filled, f"slowly {how}", DELETE)
+    assert code == 2 and re.search(state, said) and not re.search("removed now|現在會移除程式", said), said
+    assert how == "part" or re.search("Nothing of the program was removed|程式沒有移除任何部分", said), said
+    assert how != "part" or not re.search(REST, said), "it was this uninstallation, and it can be tried again"
+    assert filled.versions() == {"4.0.0"} and _sound(filled.program) and filled.registered()
+    code, said = _delete(filled, "kept" if how == "part" else how, DELETE)
+    assert code == 3 and re.search(after, said) and not filled.registered(), said
+
+
+def test_a_program_that_runs_after_the_deletion_does_not_make_the_data_a_part(filled: Installation) -> None:
+    """All of the data is gone. Only the program stays, because something runs from its folder."""
+    busy = filled.program / "node" / "busy.exe"
+
+    def start() -> Callable[[], None]:
+        shutil.copy(SYSTEM / "PING.EXE", busy)
+        running = subprocess.Popen([str(busy), "-n", "300", "127.0.0.1"], stdout=subprocess.DEVNULL)
+
+        def end() -> None:
+            running.kill()
+            running.wait()
+
+        return end
+
+    with _while_pados_is_asked(filled, start):
+        code, said = _delete(filled, "slowly all", DELETE)
+        assert code == 2 and not filled.home.exists() and re.search(GONE, said), said
+        assert not re.search(f"could not be deleted completely|無法完全刪除|{PART}|{SAFE}", said), said
+        code, said = _delete(filled, "all")
+        assert code == 2 and re.search(GONE, said), "also the next one, which cannot stop it either"
+    busy.unlink()
+    code, said = _delete(filled, "all", DELETE)
+    assert code == 0 and not said and not filled.program.exists() and not filled.registered(), said
 
 
 @pytest.mark.parametrize("name", ["node/version.txt", "LICENSE", "PADOS.exe", "pados-run.exe", *SINGLE])

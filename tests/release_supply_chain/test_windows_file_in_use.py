@@ -231,6 +231,11 @@ def test_a_disk_without_enough_space_is_named_before_anything_changes(made: Inst
     assert _install_with_free(made, monkeypatch, int(needed[1])) == (0, "") and made.versions() == {"2.0.0"}
 
 
+def test_a_very_large_disk_is_not_called_full(made: Installation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """More MB than a number of 32 bits holds: a share of the network can say that."""
+    assert _install_with_free(made, monkeypatch, 3_000_000_000) == (0, "") and made.versions() == {"2.0.0"}
+
+
 def _leftover_of_the_same_setup(one: Installation, version: str) -> Path:
     """The unfinished copy of a setup that was killed or refused. The next run of the same setup finds it."""
     stage = one.setups[version].parent / version / "stage"

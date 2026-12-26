@@ -127,6 +127,10 @@ Function un.RefuseStopped
   ${If} $DataState == "part"
     !insertmacro Refuse "$(TextDataPart)"
   ${EndIf}
+  ${If} $DataState == "all"
+    Call un.SayData
+    !insertmacro Refuse "$(TextRunsYet)"
+  ${EndIf}
   ${If} $R9 == "9"
     !insertmacro Refuse "$(TextDataInUse)"
   ${EndIf}
@@ -230,15 +234,19 @@ FunctionEnd
 
 ; A part of the data was deleted, now or before. Another try can help, except when PADOS is damaged (40), may not delete the rest (3),
 ; cannot reach it (5) or does not find it (6): then the program goes, or nobody could ever remove it with this choice.
+Function un.RefusePart
+  ${If} $DataState == "part"
+  ${AndIf} $R9 != "40"
+  ${AndIf} $R9 != "3"
+  ${AndIf} $R9 != "5"
+  ${AndIf} $R9 != "6"
+  ${AndIf} $HomeThere == "yes"
+    Call un.RefuseStopped
+  ${EndIf}
+FunctionEnd
+
 Function un.CheckPart
   ${If} $DeleteData = 1
-    ${If} $R9 != "40"
-    ${AndIf} $R9 != "3"
-    ${AndIf} $R9 != "5"
-    ${AndIf} $R9 != "6"
-    ${AndIf} $HomeThere == "yes"
-      Call un.RefuseStopped
-    ${EndIf}
     StrCpy $Kept "yes"
   ${EndIf}
   Call un.SayData
@@ -262,12 +270,14 @@ Function un.RefuseLeft
 FunctionEnd
 
 ; Before the first file goes, of the program or of the data: when another program uses one, nothing of the program is removed (launcher/free.c). What is taken after this
-; look is tried again for as long.
+; look is tried again for as long. $R9 stays as it is when this returns.
 Function un.LookForUsed
+  Push $R9
   ClearErrors
   ExecWait '${LAUNCH} unused' $R9
   ${IfNot} ${Errors}
   ${AndIf} $R9 == "0"
+    Pop $R9
     Return
   ${EndIf}
   Call un.ReadFailure

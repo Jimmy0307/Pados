@@ -721,11 +721,10 @@ Section "Uninstall"
     Call un.NoteDeletion
     Call un.ReadReport
     Call un.CheckRuns
+    Call un.RefusePart
+    Call un.LookForUsed  ; the deletion can have taken minutes. Before CheckData, which can say that the program is removed now
   ${EndIf}
   Call un.CheckData
-  ${If} $DeleteData = 1
-    Call un.LookForUsed  ; the deletion can have taken minutes
-  ${EndIf}
   ${For} $R8 1 ${TRIES}  ; a virus scanner can hold a file for a moment
   ; Only the folders and files that the setup makes; anything else in the folder stays.
   RMDir /r "$INSTDIR\node"
