@@ -535,11 +535,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = COMMANDS[options.command](program, options)
     except (DesktopError, ConfigFileError, KeyStoreError, LifecycleBusy, ValueError, OSError) as error:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
+    shown = not options.quiet and (options.command in {"status", "stop"} or result.get("code") == "DATA_FROM_ANOTHER_PLACE" and options.command == "delete-data")
+    if (options.json or shown) and not launcher_turn.take():
+        return ENDED_AT_THE_LIMIT  # the start program gives the answer
     if options.json:
-        if not launcher_turn.take():
-            return ENDED_AT_THE_LIMIT  # the start program gives the answer
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
-    elif not options.quiet and (options.command in {"status", "stop"} or result.get("code") == "DATA_FROM_ANOTHER_PLACE" and options.command == "delete-data"):
+        sys.stdout.flush()  # an answer that waits for the end of this program would be lost with it
+    elif shown:
         desktop_texts.show(result)
     return EXIT_CODES.get(result["status"], 0)
 

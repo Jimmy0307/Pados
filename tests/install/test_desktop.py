@@ -358,6 +358,35 @@ def test_at_the_limit_only_the_start_program_answers(program: FakeProgram, turn:
     assert desktop.main(["status", "--json"]) == 42 and capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize("command", ["status", "stop"])
+def test_a_message_box_is_an_answer_too(program: FakeProgram, turn: Callable[[], bool], monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """A box that a person leaves open past the limit must not get a second one behind it that says "timed out"."""
+    monkeypatch.setattr(desktop, "this_program", lambda: program)
+    seen: list[bool] = []
+    monkeypatch.setattr(desktop_texts, "show", lambda _result: seen.append(turn()))
+    assert desktop.main([command]) != 42 and seen == [False]
+
+
+def test_no_message_box_when_the_start_program_was_first(program: FakeProgram, turn: Callable[[], bool], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(desktop, "this_program", lambda: program)
+    monkeypatch.setattr(desktop_texts, "show", lambda _result: pytest.fail("the start program has given the answer"))
+    assert turn() and desktop.main(["status"]) == 42
+
+
+def test_the_answer_leaves_before_the_program_ends(program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Pipe(io.StringIO):
+        flushed = ""
+
+        def flush(self) -> None:
+            self.flushed = self.getvalue()
+
+    pipe = Pipe()
+    monkeypatch.setattr(desktop, "this_program", lambda: program)
+    monkeypatch.setattr("sys.stdout", pipe)
+    desktop.main(["status", "--json"])
+    assert json.loads(pipe.flushed)["status"] == "NOT_SET_UP"
+
+
 def test_a_start_is_over_for_the_limit_when_the_server_runs(program: FakeProgram, turn: Callable[[], bool],
                                                             monkeypatch: pytest.MonkeyPatch) -> None:
     """Without --json, too: at sign-in the limit must not report a start that worked. ``open`` goes on: there a person is waited for."""
