@@ -117,6 +117,8 @@ LangString TextDataAway ${LANG_ENGLISH} "The data could not be reached, so it wa
 LangString TextDataAway ${LANG_TRADCHINESE} "無法存取資料，因此沒有刪除。資料所在的磁碟或網路共用不存在，或上層資料夾已改名。PADOS 儲存在 Windows 裡的金鑰與密碼也會保留。現在會移除程式。$\r$\n$\r$\n資料原本的位置：$R1$\r$\n$\r$\n若要刪除，請先讓該資料夾可以使用，用同一個資料資料夾重新安裝 PADOS，再解除安裝並選擇刪除資料。"
 LangString TextStartStays ${LANG_ENGLISH} "The entry $AppId in the Startup folder of Windows could not be read, so it stays. If it starts PADOS, delete it by hand: $SMSTARTUP\$AppId.lnk"
 LangString TextStartStays ${LANG_TRADCHINESE} "無法讀取 Windows「啟動」資料夾裡的項目 $AppId，因此保留它。如果它會啟動 PADOS，請自行刪除：$SMSTARTUP\$AppId.lnk"
+LangString TextLinksKept ${LANG_ENGLISH} "PADOS is installed. These entries have the name of an entry of PADOS, but start another program or could not be read. They stay as they are. If you do not need them, delete or rename them, then run the setup again. You can start PADOS with $INSTDIR\PADOS.exe.$\r$\n$LinksKept"
+LangString TextLinksKept ${LANG_TRADCHINESE} "PADOS 已安裝。下列項目與 PADOS 的項目同名，但會啟動其他程式，或無法讀取，因此維持原狀。如果不需要，請刪除或重新命名，再重新執行安裝程式。您可以用 $INSTDIR\PADOS.exe 啟動 PADOS。$\r$\n$LinksKept"
 LangString TextStays ${LANG_ENGLISH} "PADOS is removed. Only this file could not be deleted, because another program uses it: $INSTDIR\$Damaged$\r$\n$\r$\nNothing needs it any more. You may delete it by hand."
 LangString TextStays ${LANG_TRADCHINESE} "PADOS 已移除，只有這個檔案無法刪除，因為另一個程式正在使用：$INSTDIR\$Damaged$\r$\n$\r$\n已經沒有程式需要它，您可以自行刪除。"
 LangString TextRunsYet ${LANG_ENGLISH} "PADOS is busy or could not be stopped, so the program was not removed.$\r$\n$\r$\n$DataSays$\r$\n$\r$\nWait a moment or restart the computer, then uninstall PADOS again."

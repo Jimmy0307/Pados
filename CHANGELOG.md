@@ -190,6 +190,8 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   They are not named any more, and the setup says that the change is not finished.
 - **Fixed:** when another program took a program file while the uninstaller deleted the data, the log said "the program is removed now" and then that
   nothing of the program was removed. Only the second is said now. When all data was deleted and only the program could not go, that is said, too.
+- **Fixed:** the setup deleted an entry in the folder "Startup" or in the Start menu that has the name of a PADOS entry but starts another
+  program. It stays now, and the setup names it when PADOS has no entry of its own because of it. The uninstaller leaves it, too.
 - **Fixed:** when `config` in the data folder is a link to another folder, "delete the data" also deleted the file `pados.env` behind it. Only the link goes now.
 - **Fixed:** a damaged list of program files with a name that is no text was reported with broken characters; the list itself is named now.
 - **Fixed:** the setup called a disk full that has more free space than 2,000,000,000 MB, as a network share can report.

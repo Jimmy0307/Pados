@@ -95,6 +95,8 @@ UninstPage custom un.DataPage un.DataLeave
 !include "${STRAYS}"
 !insertmacro LookForLeftovers ""
 !insertmacro LookForLeftovers "un."
+!insertmacro WhoseLink ""
+!insertmacro WhoseLink "un."
 
 ; ---- values that come from the command line or from install.txt ------------------------------------------------------
 
@@ -172,7 +174,10 @@ Function .onInit
     StrCpy $DataHome $R0
   ${EndIf}
   StrCpy $Autostart 0
-  ${If} ${FileExists} "$SMSTARTUP\$AppId.lnk"
+  StrCpy $LinkFile "$SMSTARTUP\$AppId.lnk"
+  Call WhoseLink
+  ${If} $LinkOwner == "ours"
+  ${OrIf} $LinkOwner == "gone"
     StrCpy $Autostart 1
   ${EndIf}
   ClearErrors
@@ -478,15 +483,20 @@ Function WriteShortcuts
   StrCpy $R6 "$INSTDIR\PADOS.exe"
   CreateDirectory "$SMPROGRAMS\$AppId"
   SetOutPath "$INSTDIR"  ; the working directory of the shortcuts
-  !insertmacro DeleteShortcuts  ; of an earlier setup in the other language
-  CreateShortcut "$SMPROGRAMS\$AppId\PADOS.lnk" "$R6" "open" "$INSTDIR\pados.ico"
-  CreateShortcut "$SMPROGRAMS\$AppId\$(TextStatus).lnk" "$R6" "status" "$INSTDIR\pados.ico"
-  CreateShortcut "$SMPROGRAMS\$AppId\$(TextStop).lnk" "$R6" "stop" "$INSTDIR\pados.ico"
-  CreateShortcut "$SMPROGRAMS\$AppId\$(TextTerminal).lnk" "$INSTDIR\PADOS Terminal.cmd" "" "$INSTDIR\pados.ico"
-  CreateShortcut "$SMPROGRAMS\$AppId\$(TextUninstall).lnk" "$INSTDIR\uninstall.exe"
-  Delete "$SMSTARTUP\$AppId.lnk"
+  StrCpy $LinksKept ""
+  !insertmacro DeleteShortcuts ""  ; of an earlier setup in the other language
+  !insertmacro WriteLink "$SMPROGRAMS\$AppId\PADOS.lnk" "$R6" "open" "$INSTDIR\pados.ico"
+  !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextStatus).lnk" "$R6" "status" "$INSTDIR\pados.ico"
+  !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextStop).lnk" "$R6" "stop" "$INSTDIR\pados.ico"
+  !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextTerminal).lnk" "$INSTDIR\PADOS Terminal.cmd" "" "$INSTDIR\pados.ico"
+  !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextUninstall).lnk" "$INSTDIR\uninstall.exe" "" ""
+  StrCpy $LinkFile "$SMSTARTUP\$AppId.lnk"
+  Call DeleteOurLink
   ${If} $Autostart = 1
-    CreateShortcut "$SMSTARTUP\$AppId.lnk" "$R6" "start --quiet" "$INSTDIR\pados.ico"
+    !insertmacro WriteLink "$SMSTARTUP\$AppId.lnk" "$R6" "start --quiet" "$INSTDIR\pados.ico"
+  ${ElseIf} $LinkOwner == "unknown"
+  ${OrIf} $LinkOwner == "busy"
+    StrCpy $LinksKept "$LinksKept$\r$\n$LinkFile"
   ${EndIf}
 FunctionEnd
 
@@ -629,6 +639,11 @@ Section "PADOS"
   !insertmacro EachFile DeleteOldFile
   Call WriteShortcuts
   Call WriteUninstallEntry
+  ${If} $LinksKept != ""
+    Push "$(TextLinksKept)"
+    Call WriteReason
+    MessageBox MB_OK|MB_ICONINFORMATION "$(TextLinksKept)" /SD IDOK
+  ${EndIf}
   Call SayLeftovers
   Call UnlockFolder  ; the last page can start PADOS
   Call CloseHelper
@@ -733,7 +748,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\postgres"
   !insertmacro EachFile DeleteFile
   !insertmacro EachFile DeleteOldFile
-  !insertmacro DeleteShortcuts
+  !insertmacro DeleteShortcuts "un."
   Delete "$INSTDIR\pados-start.log"
   Delete "$INSTDIR\install.txt.new"
   Delete "$INSTDIR\setup.switch"

@@ -360,6 +360,23 @@ def test_a_file_of_the_owner_in_the_program_folder_does_not_stop_the_uninstaller
     assert made.uninstall_as_windows_does() == 0 and [path.name for path in made.program.iterdir()] == ["letter.txt"], made.reason(9)
 
 
+def test_an_entry_of_the_start_menu_that_nobody_can_read_for_a_moment_goes_too(made: Installation) -> None:
+    """Whose it is cannot be seen while a program has it for itself alone."""
+    assert made.install("1.0.0") == 0, made.reason()
+    taken, entry = threading.Event(), made.menu / "PADOS.lnk"
+
+    def hold() -> None:
+        with _held(entry, 0):
+            taken.set()
+            time.sleep(12)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert taken.wait(10) and made.uninstall_as_windows_does() == 0, made.reason(9)
+    holder.join()
+    assert not made.menu.exists() and not made.registered()
+
+
 @pytest.mark.parametrize("seconds", [16, 300])
 def test_the_setup_waits_for_the_uninstaller_that_it_writes_over(made: Installation, hold: Holder, seconds: int) -> None:
     assert made.install("1.0.0") == 0, made.reason()
