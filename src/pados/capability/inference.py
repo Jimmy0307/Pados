@@ -33,6 +33,7 @@ from pados.compute_node.registry import NodeRegistration
 from pados.connectivity.requirements import NetworkRequirement, resolve_requirement
 from pados.enterprise.compute import profile_for_worker
 from pados.execution.context import canonical_hash
+from pados.local_intelligence.memory_basis import headroom_of
 from pados.resources.capability_profile import (
     CandidateState,
     CapabilityRequirement,
@@ -111,7 +112,7 @@ def measured_local_workers(source: MeasuredLocalCandidates, request: InferenceRe
     for candidate in source.candidates():
         profile = candidate.profile
         assessment = assess(profile, requirement, runtime_state=candidate.runtime_state,
-                            device_state=candidate.device_state, headroom=candidate.headroom)
+                            device_state=candidate.device_state, headroom=headroom_of(profile, candidate.headroom))
         try:
             authorized = source.authorization(profile, request) is True
         except Exception:  # noqa: BLE001 - an authority that cannot answer authorizes nothing (fail closed)

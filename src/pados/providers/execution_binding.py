@@ -32,6 +32,7 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.live import LiveLocalState
+from pados.local_intelligence.memory_basis import headroom_of
 from pados.providers.selection import (
     ExecutionBindingRefused,
     ExecutionRefusal,
@@ -251,7 +252,7 @@ def _measured_condition(profile: ModelCapabilityProfile, requirement: Capability
         code, _, detail = (unbound or MEASURED_EXECUTION_CONFIG_MISMATCH).partition(":")
         raise refuse(code, (detail,) if detail else ())
     assessment = assess(profile, requirement, runtime_state=binding.runtime_state,
-                        device_state=binding.device_state, headroom=binding.headroom)
+                        device_state=binding.device_state, headroom=headroom_of(profile, binding.headroom))
     if not assessment.eligible(requirement):
         raise refuse(MEASURED_INELIGIBLE, (*assessment.reasons, *binding.reasons))
     compatibility, reasons = check_execution(condition, condition.config)
@@ -285,6 +286,7 @@ def resolve_bound_execution(settings: Settings, intent: ExecutionIntent, *, proj
     condition = _measured_condition(profile, requirement, binding)
     assert binding.runtime_ref is not None and binding.runtime_version is not None  # checked in _bind
     assert binding.device_profile_id is not None
+    room, usable = binding.headroom, headroom_of(profile, binding.headroom)
     return BoundExecution(
         intent=intent, profile_id=profile.profile_id, model_ref=profile.artifact.model_ref,
         manifest_digest=profile.artifact.manifest_digest, runtime_ref=binding.runtime_ref,
@@ -293,6 +295,6 @@ def resolve_bound_execution(settings: Settings, intent: ExecutionIntent, *, proj
         execution=condition.config, config_hash=condition.config.config_hash, endpoint=chosen.endpoint,
         timeout_seconds=chosen.timeout_seconds, selection=chosen,
         memory_mib=max(profile.footprint.gpu_memory_mib, profile.footprint.resident_size_mib),
-        free_mib=None if (room := binding.headroom) is None else room.free_gpu_memory_mib + room.available_ram_mib,
+        free_mib=None if usable is None else usable.free_gpu_memory_mib + usable.available_ram_mib,
         model_resident=room is not None and room.model_resident,
         free_gpu_mib=None if room is None else room.free_gpu_memory_mib)

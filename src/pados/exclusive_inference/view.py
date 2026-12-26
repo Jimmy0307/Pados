@@ -25,7 +25,7 @@ RUN, PLAN, STATUS, RESTORE = ("pados exclusive run --approve {plan_id}", "pados 
 IDLE, STARTING, RUNNING, ENDING, NEEDS_RESTORE, UNREADABLE = ("IDLE", "STARTING", "RUNNING", "ENDING", "NEEDS_RESTORE",
                                                               "UNREADABLE")
 FRESH_SECONDS = 10.0  # a check reads every process of the machine; pages that ask at the same time share one
-_RECEIPT = ("session_id", "model", "started_at", "finished_at", "failure", "server", "restored", "recovered", "ready_seconds")
+_RECEIPT = ("session_id", "model", "started_at", "finished_at", "failure", "server", "restored", "recovered", "ready_seconds", "placement")
 
 
 def shown_path(path: Path) -> str:
@@ -68,6 +68,7 @@ def status_view() -> dict[str, Any]:
     served = found.served
     return {"state": _state(found), **base, "session": {
         "started_at": found.started_at, "model": served.model if served else None,
+        "placement": served.placement.as_dict() if served and served.placement else None,
         "endpoint": served.endpoint if served else None, "context_tokens": served.context_tokens if served else None,
         "paused": [{"name": item.name, "outcome": item.outcome} for item in found.paused]}}
 
@@ -81,6 +82,7 @@ def _check(found: Plan) -> dict[str, Any]:
         entry[0], entry[1] = entry[0] + 1, entry[1] + item.rss_mib
     return {"plan_id": found.plan_id, "ready": not found.refusals, "refusals": list(found.refusals),
             "resources": found.before.as_dict(), "memory": None if found.memory is None else found.memory.as_dict(),
+            "devices": found.devices.as_dict(),
             "will_pause": [{"name": item.name, "rss_mib": item.rss_mib} for item in found.pause],
             "ai_runtimes": [{"name": name, "processes": count, "rss_mib": rss} for name, (count, rss) in sorted(totals.items())],
             "other_programs": {"processes": len(others), "rss_mib": sum(item.rss_mib for item in others)},

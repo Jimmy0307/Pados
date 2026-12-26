@@ -112,3 +112,11 @@ def live_state(selection: RuntimeSelection) -> LiveLocalState:
             _LIVE_STATES[key] = LiveLocalState.local(
                 endpoints, describe=lambda target, now: declare_identity(describe_runtime(target, now=now), context))
         return _LIVE_STATES[key]
+
+
+def look_again(seconds: float) -> None:
+    """For an answer about what is loaded and free NOW: no observation older than this is used for it."""
+    with _LIVE_LOCK:
+        states = list(_LIVE_STATES.values())
+    for state in states:
+        state.look_again_after(seconds)

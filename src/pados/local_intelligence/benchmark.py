@@ -35,6 +35,7 @@ from pados.local_intelligence.bench_tasks import (
     task_set_digest,
     text,
 )
+from pados.local_intelligence.memory_phase import MemoryPhase, ModelMemory, base_context
 from pados.local_intelligence.probes import CommandNotFound, CommandTimedOut, run_command
 from pados.local_intelligence.runtimes import loopback_endpoint
 
@@ -274,6 +275,8 @@ class BenchmarkRunner:
     record: Record
     sampler_factory: Callable[[], ResourceSampler] = ResourceSampler
     log: Callable[[str], None] = print
+    own_memory: Callable[[int], ModelMemory] | None = None  # for a runtime that can not unload its model
+    _ps: list[dict[str, Any]] = field(default_factory=list)
 
     def _call(self, phase: str, task_id: str, messages: tuple[dict[str, str], ...], **options: Any) -> dict[str, Any]:
         sampler = self.sampler_factory()
@@ -303,6 +306,7 @@ class BenchmarkRunner:
         except httpx.HTTPError as exc:
             loaded = [{"error": type(exc).__name__}]
         entry = {"record_type": "ps", "phase": phase, "models": loaded}
+        self._ps.append(entry)
         self.record(entry)
         return entry
 
@@ -340,6 +344,19 @@ class BenchmarkRunner:
             self.ps(f"after_{task.task_id}")
 
     _context_ok: bool = True
+
+    def memory(self) -> None:
+        """What the model itself holds, in the largest window that is wholly on the card."""
+        context = base_context(self._ps)
+        if self.own_memory is not None:
+            found = self.own_memory(context)
+        elif self.client.can_unload:
+            found = MemoryPhase(self.client, self.model, card=lambda: self.sampler_factory().sample().get("gpu_mem_used_mib"),
+                                load=lambda size: self.client.chat(self.model, DETERMINISM_PROMPT, num_ctx=size,
+                                                                   num_predict=32, think=False)).run(context)
+        else:
+            found = ModelMemory(context, refusal="GPU_MEMORY_NOT_ATTRIBUTABLE")
+        self.record(found.record())
 
     def _quality(self, task: BenchTask, *, phase: str = "quality") -> dict[str, Any]:
         entry = self._call(phase, task.task_id, task.messages, num_ctx=task.num_ctx, num_predict=task.num_predict,
@@ -452,7 +469,7 @@ class BenchmarkRunner:
                      "task_set_digest": task_set_digest(quality_tasks() + long_context_tasks()), "seed": SEED,
                      "started_at": datetime.now(UTC).isoformat()})
         for name, phase in (("latency", self.latency), ("quality", self.quality), ("context", self.context),
-                            ("determinism", self.determinism), ("concurrency", self.concurrency),
+                            ("memory", self.memory), ("determinism", self.determinism), ("concurrency", self.concurrency),
                             ("timeout", self.timeout_behaviour), ("reload", self.reload_cycle)):
             self.log(f"phase {name}")
             try:

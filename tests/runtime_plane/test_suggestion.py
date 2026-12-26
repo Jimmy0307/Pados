@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +14,11 @@ from pados.enterprise.classification import DataClassification
 from pados.exclusive_inference.evaluate import EVALUATION_SCHEMA
 from pados.exclusive_inference.inventory import Resources
 from pados.exclusive_inference.live import LARGE, SMALL, evaluation_file
+from pados.local_intelligence.live import LiveLocalState
+from pados.providers import execution_binding, selection
 from pados.runtime_plane.plan import gateway_model_ref
 from pados.runtime_plane.suggestion import KINDS, ModelSuggester, tier_advice
+from tests.local_intelligence.live_chain_support import Clock, fake_profiler
 from tests.runtime_plane.test_plan import PROFILE, PROJECT, World, world
 
 __all__ = ["world"]
@@ -51,6 +54,35 @@ def test_an_authorized_model_is_suggested_with_measured_reasons(world: World) ->
     assert first == second and first["suggested"]["model_ref"] == PROFILE.artifact.model_ref
     assert "MEASURED_FOR_THIS" in first["suggested"]["reasons"] and 0 < first["suggested"]["success_floor"] <= 1
     assert first["suggested"]["fits_free_memory"] is True
+
+
+def test_loaded_is_said_about_now_and_not_about_an_older_look(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Seen live: the runtime loaded the model 4 s after the last look, and the suggestion said "loaded": false."""
+    world.authorize(PROFILE.artifact.model_ref)
+    clock, made = Clock(), []
+    clock.now = datetime.now(UTC)
+
+    def shared(chosen: Any) -> LiveLocalState:
+        if not made:
+            endpoints = selection.live_state(chosen).endpoints
+            made.append(LiveLocalState(profiler=fake_profiler(clock), endpoints=endpoints, clock=clock))
+            monkeypatch.setitem(selection._LIVE_STATES, next(iter(selection._LIVE_STATES)), made[0])
+        return made[0]
+
+    monkeypatch.setattr(execution_binding, "live_state", shared)
+    suggest(world)
+    assert made[0]._refreshed == clock.now
+    clock.now += timedelta(seconds=1)
+    suggest(world)
+    assert made[0]._refreshed != clock.now  # within the same moment one look is enough
+    clock.now += timedelta(seconds=4)
+    suggest(world)
+    assert made[0]._refreshed == clock.now
+
+
+def test_the_row_says_what_kind_of_number_the_memory_is(world: World) -> None:
+    world.authorize(PROFILE.artifact.model_ref)
+    assert suggest(world)["suggested"]["memory_basis"] == "WHOLE_CARD"
 
 
 def test_a_question_that_does_not_fit_or_a_kind_never_measured_gets_no_suggestion(world: World) -> None:

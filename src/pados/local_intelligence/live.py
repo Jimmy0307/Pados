@@ -121,6 +121,13 @@ class LiveLocalState:
                 except Exception as exc:  # noqa: BLE001 - discovery never raises by contract; fail closed if it does
                     self.failures.append(f"RUNTIME_DISCOVERY_FAILED:{type(exc).__name__}")
 
+    def look_again_after(self, seconds: float) -> None:
+        """The next reader observes anew when the last observation is older than this. The usual interval is meant for calls
+        that follow each other; a model that was loaded meanwhile is still "not loaded" in it."""
+        with self._lock:
+            if self._refreshed is not None and abs((self.clock() - self._refreshed).total_seconds()) >= seconds:
+                self._refreshed = None
+
     def observations(self, *, force: bool = False) -> tuple[DeviceObservation | None, tuple[RuntimeObservation, ...]]:
         self.refresh(force=force)
         with self._lock:

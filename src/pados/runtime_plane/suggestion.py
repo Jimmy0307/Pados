@@ -34,6 +34,7 @@ from pados.exclusive_inference.live import LARGE, SMALL, evaluation_file
 from pados.exclusive_inference.tiers import Advice, Tier, Work, advise
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.providers.execution_binding import MODEL_CATALOG_STORE_INVALID, ExecutionBindingRefused, refuse
+from pados.providers.selection import look_again
 from pados.providers.setup import GATEWAY_KIND
 from pados.resources.capability_profile import CapabilityFloor, CapabilityRequirement, MeasuredCapability
 from pados.resources.hardware import (
@@ -50,6 +51,7 @@ from pados.resources.models import ModelCatalog, ModelRole
 from pados.resources.planning import PlanningTask, ResourcePlan, ResourcePlanner
 from pados.runtime_plane.plan import CallPlan, ModelPlanner
 
+NOW_SECONDS = 2.0  # "loaded" and "free" are said about now; the calls themselves share an observation for longer
 SAFETY = 0.9  # as in the prompt: the count of a text's tokens is an estimate
 _THIS = "this-computer"
 
@@ -144,6 +146,7 @@ class ModelSuggester:
 
     def suggest(self, *, project_id: str, classification: DataClassification, task: str, context_tokens: int,
                 interactive: bool = True) -> dict[str, Any]:
+        look_again(NOW_SECONDS)
         kind, now = KINDS[task], self._observe()
         plan = resource_plan(_catalog(self.settings), kind, classification, now, self._clock())
         rows, refused = [], []
@@ -164,7 +167,7 @@ class ModelSuggester:
             room = int(found.context_window * SAFETY) - found.max_output_tokens
             rows.append((context_tokens > room or place.success_floor is None, place.order, {
                 **name, "success_floor": place.success_floor, "first_token_seconds": place.first_token_seconds,
-                "loaded": place.resident, "fits_free_memory": bool(places), "context_room": room,
+                "loaded": place.resident, "fits_free_memory": bool(places), "context_room": room, "memory_basis": place.memory_basis,
                 "reasons": _reasons(found, place.success_floor, places, context_tokens, room),
                 "resource_reasons": _resource_reasons(plan, candidate.model_ref)}))
         ordered = sorted(rows, key=lambda row: row[:2])

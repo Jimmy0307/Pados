@@ -26,6 +26,20 @@ from pados.runtime_plane.plan import gateway_model_ref
 from pados.runtime_plane.reservations import Demand, ReservationRefused
 
 MEASURE_SECONDS = 86_400.0  # an upper bound; the place is given back when this process ends
+_MEMORY_REFUSED = {
+    "GPU_MEMORY_BASE_MOVED": (
+        "Other programs used the graphics card at the same time, so its memory cannot be told apart from that of this model. "
+        "Nothing was stored as a result. Close programs that use the card, then measure again.",
+        "其他程式同時使用顯示卡，無法分辨哪些記憶體屬於這個模型，因此沒有儲存結果。請關閉使用顯示卡的程式後再量測。"),
+    "GPU_MEMORY_NOT_ATTRIBUTABLE": (
+        "This server does not say how much memory its model has, and the driver does not say it for single programs. Nothing "
+        "was stored. Start the model with 'pados exclusive run', which sees it, or use Ollama.",
+        "這個伺服器沒有回報模型使用多少記憶體，驅動程式也不提供個別程式的數字，因此沒有儲存任何內容。"
+        "請用「pados exclusive run」啟動模型（可以取得數字），或改用 Ollama。"),
+    "GPU_MEMORY_NOT_MEASURED": (
+        "The runtime says that the model is on the graphics card, but the use of the card could not be read (nvidia-smi). "
+        "Nothing was stored as a result.",
+        "執行環境回報模型在顯示卡上，但無法讀取顯示卡的用量（nvidia-smi），因此沒有儲存結果。")}
 ProviderArgument = Annotated[str, typer.Argument(help="The provider id shown on the Models page.")]
 
 
@@ -75,6 +89,8 @@ def model_measure(
     except (*_ERRORS, BenchmarkRefused, EvidenceRefused, ReservationRefused) as exc:
         if str(exc) == "MODEL_STORE_NOT_FOUND":
             typer.echo("Ollama keeps this model in another folder. Name it with --models-dir.", err=True)
+        for line in _MEMORY_REFUSED.get(getattr(exc, "code", ""), ()):
+            typer.echo(line, err=True)
         raise _refuse(exc) from None
 
 

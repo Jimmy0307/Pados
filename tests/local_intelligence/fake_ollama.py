@@ -62,6 +62,7 @@ class FakeOllama:
         self.present = present
         self.version = version
         self.loaded = False
+        self.size_vram = 6_400_000_000  # of the 6.4 GB the model has
         self.reasoning_tokens = reasoning_tokens
         self.thinking_despite_disabled = thinking_despite_disabled
         self.empty_content = empty_content
@@ -144,7 +145,7 @@ class FakeOllama:
                                            "format": "gguf"}}] if fake.present else []
                     self._json({"models": models})
                 elif self.path == "/api/ps":
-                    self._json({"models": [{"name": "qwen3:8b", "size": 6_400_000_000, "size_vram": 6_400_000_000,
+                    self._json({"models": [{"name": "qwen3:8b", "size": 6_400_000_000, "size_vram": fake.size_vram,
                                             "digest": fake.digest_hex, "context_length": 8192}] if fake.loaded else []})
                 else:
                     self._json({"error": "not found"}, 404)

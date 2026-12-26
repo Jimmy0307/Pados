@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 
 from pados.local_intelligence.bench_summary import summarize
+from pados.local_intelligence.memory_basis import memory_view
+from pados.local_intelligence.memory_phase import CARD, DIFFERENCE, ModelMemory
 from pados.local_intelligence.profile_builder import (
     EvidenceRefused,
     PinnedIdentity,
@@ -164,6 +166,32 @@ def test_verified_synthetic_evidence_builds_a_bound_profile(tmp_path: Path) -> N
     assert profile.footprint.base_context_tokens == 8192 and profile.footprint.gpu_memory_mib == 6000
     assert profile.observation(MeasuredCapability.CODE_REPAIR).status is ObservationStatus.MEASURED
     assert profile.observation(MeasuredCapability.CONCURRENT_REQUESTS).measured_value == 4.0
+
+
+def _of_version(version: str, *more: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = [{**item, **({"benchmark_version": f"pados-local-bench-{version}"} if item["record_type"] == "meta" else {})}
+           for item in raw_records()]
+    return [*raw[:-1], *({"at": 900.0, **item} for item in more), raw[-1]]
+
+
+@pytest.mark.parametrize(("version", "profile_id"), [
+    ("1.0.0", "mcp-41cac1c801f1049463ce391c327af97925ba754e767d56987851bf55009e28fa"),
+    ("1.1.0", "mcp-dfc7553f9cf0fdd956a0557c1bdcc81fd8bb84f4439bf6c07d1624d31393da2d")])
+def test_an_old_archive_keeps_its_profile_id_and_is_marked_as_the_whole_card(tmp_path: Path, version: str, profile_id: str) -> None:
+    """The ids are from the code before the memory of the model was measured (38f000b)."""
+    root = write_evidence(tmp_path / "ev", raw=_of_version(version))
+    profile = build_capability_profile(load_evidence(root), PIN, archive_sha256="f" * 64)
+    assert profile.profile_id == profile_id and memory_view(profile)["measure_again"] is True
+
+
+def test_a_new_archive_uses_the_models_own_memory_and_needs_it(tmp_path: Path) -> None:
+    own = ModelMemory(8192, CARD, DIFFERENCE, 4294, 3, 3365, 3365)
+    root = write_evidence(tmp_path / "ev", raw=_of_version("1.2.0", own.record()))
+    profile = build_capability_profile(load_evidence(root), PIN, archive_sha256="f" * 64)
+    assert (profile.footprint.gpu_memory_mib, profile.footprint.resident_size_mib) == (4294, 3365)  # not the 6000 of the card
+    bare = write_evidence(tmp_path / "bare", raw=_of_version("1.2.0"))
+    with pytest.raises(EvidenceRefused, match="GPU_MEMORY_NOT_MEASURED"):
+        build_capability_profile(load_evidence(bare), PIN, archive_sha256="f" * 64)
 
 
 def test_an_induced_timeout_is_a_valid_measurement(tmp_path: Path) -> None:

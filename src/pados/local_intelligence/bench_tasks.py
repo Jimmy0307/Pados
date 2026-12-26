@@ -21,7 +21,8 @@ from typing import Any
 
 import psutil  # type: ignore[import-untyped]  # declared runtime dependency; no stubs are pinned
 
-BENCHMARK_VERSION = "pados-local-bench-1.1.0"  # 1.1.0: total request deadline, telemetry, concurrency semantics
+# 1.1.0: total request deadline, telemetry, concurrency semantics. 1.2.0: the own memory of the model (memory_phase).
+BENCHMARK_VERSION = "pados-local-bench-1.2.0"
 
 Check = Callable[[dict[str, Any]], tuple[bool, dict[str, Any]]]
 
