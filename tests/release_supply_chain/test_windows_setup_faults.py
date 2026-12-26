@@ -79,6 +79,9 @@ def test_a_setup_that_is_killed_while_it_switches_leaves_a_version_that_starts(o
     assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"}
 
 
+# The uninstaller looks at the files of the program before it removes the first, and not at this one. Held, it leaves a program without its folders,
+# which cannot answer any more.
+NOT_LOOKED_AT = "pados-start.log"
 SINGLE = ["pados.ico", "pados-files.txt", "pados-start.log", "install.txt", "install.txt.new", "uninstall.exe"]
 
 
@@ -90,20 +93,25 @@ def _hold(one: Installation, name: str) -> BinaryIO:
 
 @pytest.mark.parametrize("name", ["node/version.txt", *SINGLE])
 def test_a_file_that_is_held_for_a_moment_does_not_stay_after_an_uninstallation(one: Installation, name: str) -> None:
-    """Held until everything else is gone and two seconds more, so that the speed of the computer does not matter."""
+    """A file of the program holds everything up from the start. The others are held until everything else is gone and two seconds more, so that
+    the speed of the computer does not matter."""
     handle, others = _hold(one, name), [one.program / part for part in ("package", "cli", "postgres")]
+    looked_at_first = name in {"node/version.txt", "pados.ico", "pados-files.txt"}
 
     def release() -> None:
-        ends = time.monotonic() + 120
+        ends = time.monotonic() + (12 if looked_at_first else 120)
         while any(path.exists() for path in others) and time.monotonic() < ends:
             time.sleep(0.05)
+        kept.append(all(path.exists() for path in others))
         time.sleep(2)
         handle.close()
 
+    kept: list[bool] = []
     waiting = threading.Thread(target=release)
     waiting.start()
     code = one.uninstall_as_windows_does()
     waiting.join()
+    assert kept == [looked_at_first]
     assert code == 0 and not one.program.exists() and not one.registered(), one.reason()
     assert one.install("2.0.0") == 0, one.reason()
 
@@ -197,7 +205,7 @@ def test_a_part_of_the_data_that_stays_is_called_a_part(filled: Installation) ->
     assert code == 2 and re.search(PART, said) and str(filled.home) in said and filled.versions() == {"4.0.0"}, said
     code, said = _delete(filled, "part", DELETE)
     assert code == 2 and re.search(PART, said), "also the second time"
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, "part")
         assert code == 2 and re.search(REST, said) and not re.search(SAFE, said), said
         code, said = _delete(filled, "part", DELETE)
@@ -216,7 +224,7 @@ def test_an_uninstaller_that_is_killed_during_the_deletion_leaves_the_truth(fill
     running.wait()
     filled.home.mkdir(exist_ok=True)  # the rest, that nobody deleted
     time.sleep(6)  # the stand-in ends by itself
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, "part")
     assert code == 2 and re.search(REST, said) and not re.search(SAFE, said), said
 
@@ -230,7 +238,7 @@ def test_a_part_whose_rest_another_installation_uses_is_no_dead_end(filled: Inst
 def test_the_rest_is_not_called_there_when_its_folder_is_gone(filled: Installation) -> None:
     assert _delete(filled, "part", DELETE)[0] == 2
     shutil.rmtree(filled.home)
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, "part")
     assert code == 2 and re.search("is not there now|現在不存在", said) and not re.search(f"still in the folder|其餘仍在|{SAFE}", said), said
 
@@ -249,7 +257,7 @@ def test_a_deletion_that_ended_before_its_first_file_is_not_called_a_part_when_t
 def test_data_that_is_there_again_is_not_called_deleted(filled: Installation) -> None:
     assert _delete(filled, "part", DELETE)[0] == 2
     _fill(filled)
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, "held")
     assert code == 2 and re.search(SAFE, said) and not re.search(f"{REST}|{GONE}", said), said
 
@@ -257,7 +265,7 @@ def test_data_that_is_there_again_is_not_called_deleted(filled: Installation) ->
 @pytest.mark.parametrize("how", ["away", "all", "old"])
 def test_a_data_folder_that_is_not_there_is_not_called_deleted(filled: Installation, how: str) -> None:
     filled.home.rename(filled.home.with_name("renamed"))
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, how, DELETE)
         assert code == 2 and re.search(AWAY if how == "away" else MISSING, said) and not re.search(f"{GONE}|{PART}|{REST}", said), said
         assert str(filled.home) in said and (how == "away" or re.search(KEYS, said)), said
@@ -271,7 +279,7 @@ def test_a_pados_that_was_never_started_is_removed_without_a_word_about_data(mad
     code, said = _delete(made, "nothing", DELETE)
     assert code == 0 and not said and not made.registered() and not made.home.exists(), said
     assert made.install("4.0.0") == 0, made.reason()
-    with _hold(made, "LICENSE"):
+    with _hold(made, NOT_LOOKED_AT):
         code, said = _delete(made, "nothing", DELETE)
         assert code == 2 and re.search(NOTHING, said) and not re.search(f"{MISSING}|{KEYS}|{KEPT}|{GONE}", said), said
     code, said = _delete(made, "nothing", DELETE)  # most of the program is gone: nobody can be asked any more
@@ -282,7 +290,7 @@ def test_a_pados_that_was_never_started_is_removed_without_a_word_about_data(mad
 def test_the_rest_of_a_deletion_that_was_moved_away_is_not_called_deleted(filled: Installation, how: str) -> None:
     assert _delete(filled, "part", DELETE)[0] == 2
     filled.home.rename(filled.home.with_name("renamed"))
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, how, DELETE)
         assert code == 2 and re.search(REST_AWAY, said) and re.search(KEYS, said) and not re.search(f"{GONE}|{SAFE}", said), said
         code, said = _delete(filled, how)
@@ -298,7 +306,7 @@ def test_what_stays_in_the_data_folder_is_named_and_is_no_plain_success(filled: 
     (filled.home / "pados-home.json").touch()
     for name in ("models", "我的 筆記"):
         (filled.home / name).mkdir()
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, "rest", DELETE)
         assert code == 2 and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said
         assert all(name in said for name in names), said
@@ -344,15 +352,15 @@ def test_a_second_try_can_finish_the_deletion(filled: Installation) -> None:
 
 
 def test_new_data_after_a_deletion_that_did_not_finish_is_not_called_deleted(filled: Installation) -> None:
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         assert _delete(filled, "all", DELETE)[0] == 2
     assert filled.install("4.0.0") == 0, filled.reason()
-    with _hold(filled, "LICENSE"):
+    with _hold(filled, NOT_LOOKED_AT):
         code, said = _delete(filled, "all")
         assert code == 2 and re.search(NOTHING, said) and not re.search(GONE, said), "the setup took the note away"
         _fill(filled)
         code, said = _delete(filled, "all", DELETE)
-    assert code == 2 and re.search(KEPT, said) and re.search(SAFE, said) and "LICENSE" in said, "both, although the answer is 2"
+    assert code == 2 and re.search(KEPT, said) and re.search(SAFE, said) and NOT_LOOKED_AT in said, "both, although the answer is 2"
     assert _delete(filled, "all", DELETE)[0] == 3 and filled.home.exists()
 
 
@@ -365,8 +373,16 @@ def test_an_entry_of_the_start_menu_that_is_held_for_a_moment_goes_too(one: Inst
 
 
 def test_an_uninstallation_that_left_a_part_says_so_and_can_be_repeated(one: Installation) -> None:
-    with (one.program / "node" / "version.txt").open("rb"):
-        assert one.uninstall() == 2 and re.search("[:：] ?node$", one.reason(5), re.MULTILINE) and one.registered()
+    """No program uses the file; the account may not delete it. The look before the first deletion cannot know that."""
+    folder, everybody = one.program / "node", "*S-1-1-0"
+    for path, right in ((folder, "DC"), (folder / "version.txt", "DE")):
+        subprocess.run(["icacls", str(path), "/deny", f"{everybody}:({right})"], capture_output=True, check=True)
+    try:
+        assert one.uninstall() == 2 and re.search("[:：] ?node$", one.reason(5), re.MULTILINE) and one.registered(), one.reason(5)
+        assert not (one.program / "cli").exists()
+    finally:
+        for path in (folder, folder / "version.txt"):
+            subprocess.run(["icacls", str(path), "/remove:d", everybody], capture_output=True, check=True)
     assert (one.program / "uninstall.exe").is_file()
     assert one.uninstall() == 0 and not one.registered()
 

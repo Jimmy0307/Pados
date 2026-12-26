@@ -4,6 +4,7 @@ file, but not write it. That is no damage: the check waits, and then it says tha
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -16,10 +17,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.install.test_delete_in_use import Holder, hold
 from tests.release_supply_chain import windows_program
 from tests.release_supply_chain.test_windows_setup_runs import Installation, _sound, answering, guard, made, pytestmark, setups
 
-__all__ = ["answering", "guard", "made", "pytestmark", "setups"]  # fixtures of the other module
+__all__ = ["answering", "guard", "hold", "made", "pytestmark", "setups"]  # fixtures of the other module
 GENERIC_READ, READ, DELETE, OPEN_EXISTING = 0x80000000, 1, 4, 3
 LIKE_A_READER_OF_WINDOWS = READ | DELETE
 WAITED, WAITED_BY_SETUP = 9.0, 29.0  # seconds; a start has no window yet and tries for ten, the setup shows its progress and tries for thirty
@@ -184,3 +186,85 @@ def test_an_exchange_that_can_neither_be_finished_nor_taken_back_is_not_called_u
     assert windows_program.run(made.program / "PADOS.exe", "check", "--quiet").returncode == 0  # the next start takes it back
     assert made.versions() == {"1.0.0"} and _sound(made.program) and not (made.program / "setup.pending").exists()
     assert made.install("2.0.0") == 0 and made.versions() == {"2.0.0"}, made.reason(9)
+
+
+def _leftover_of_the_same_setup(one: Installation, version: str) -> Path:
+    """The unfinished copy of a setup that was killed or refused. The next run of the same setup finds it."""
+    stage = one.setups[version].parent / version / "stage"
+    folder = one.program / f"new-{hashlib.sha256((stage / 'pados-files.txt').read_bytes()).hexdigest()[:8]}"
+    return Path(shutil.copytree(stage, folder))
+
+
+@pytest.mark.parametrize(("name", "how"), [("node/version.txt", "data"), ("node/version.txt", "open"), ("PADOS.exe", "image")])
+def test_a_leftover_that_is_in_use_does_not_stop_the_same_setup(made: Installation, hold: Holder, name: str, how: str) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    leftover = _leftover_of_the_same_setup(made, "2.0.0")
+    hold(leftover / name, how, 300)
+    assert made.install("2.0.0") == 0 and made.versions() == {"2.0.0"} and _sound(made.program), made.reason(9)
+    assert [path.name for path in made.program.glob("new-*")] == [leftover.name] and str(leftover) in made.reason(9), made.reason(9)
+
+
+def test_a_leftover_that_nobody_uses_is_used_again(made: Installation) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    _leftover_of_the_same_setup(made, "2.0.0")
+    assert made.install("2.0.0") == 0 and _sound(made.program) and not list(made.program.glob("new-*")), made.reason(9)
+
+
+@pytest.mark.parametrize(("name", "how"), [("node/version.txt", "open"), ("PADOS.exe", "image"), ("pados.ico", "open")])
+def test_the_uninstaller_looks_at_every_file_before_it_removes_the_first(made: Installation, hold: Holder, name: str, how: str) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    hold(made.program / name, how, 45)
+    began = time.monotonic()
+    assert made.uninstall_as_windows_does() == 2 and time.monotonic() - began >= WAITED_BY_SETUP
+    said = made.reason(9)
+    assert name.replace("/", "\\") in said and re.search("Nothing of the program was removed|程式沒有移除任何部分", said), said
+    assert made.versions() == {"1.0.0"} and _sound(made.program) and made.registered() and made.menu.is_dir()
+    time.sleep(max(0.0, 46 - (time.monotonic() - began)))
+    assert made.uninstall_as_windows_does() == 0 and not made.program.exists() and not made.registered(), made.reason(9)
+
+
+@pytest.mark.parametrize(("name", "how"), [("node/version.txt", "open"), ("PADOS.exe", "image"), ("uninstall.exe", "image")])
+def test_the_uninstaller_waits_longer_than_ten_seconds(made: Installation, hold: Holder, name: str, how: str) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    hold(made.program / name, how, 16)
+    assert made.uninstall_as_windows_does() == 0 and not made.program.exists() and not made.registered(), made.reason(9)
+
+
+@pytest.mark.parametrize("how", ["data", "a scanner"])
+def test_a_use_that_lets_the_uninstaller_delete_is_not_waited_for(made: Installation, hold: Holder, how: str) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    hold(made.program / "node" / "version.txt", how, 300)
+    began = time.monotonic()
+    assert made.uninstall_as_windows_does() == 0 and time.monotonic() - began < 25, made.reason(9)
+
+
+def test_a_file_of_the_owner_in_the_program_folder_does_not_stop_the_uninstaller(made: Installation, hold: Holder) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    (made.program / "letter.txt").write_text("mine", encoding="ascii")
+    hold(made.program / "letter.txt", "open", 300)
+    assert made.uninstall_as_windows_does() == 0 and [path.name for path in made.program.iterdir()] == ["letter.txt"], made.reason(9)
+
+
+@pytest.mark.parametrize("seconds", [16, 300])
+def test_the_setup_waits_for_the_uninstaller_that_it_writes_over(made: Installation, hold: Holder, seconds: int) -> None:
+    assert made.install("1.0.0") == 0, made.reason()
+    hold(made.program / "uninstall.exe", "image", seconds)
+    code, said = made.install("2.0.0"), made.reason(9)
+    if seconds < 30:
+        assert code == 0 and made.versions() == {"2.0.0"}, said
+        return
+    assert code == 2 and made.versions() == {"1.0.0"} and _sound(made.program) and not (made.program / "setup.pending").exists(), said
+    assert "uninstall.exe" in said and re.search("is using|正在使用", said) and not re.search("disk full|磁碟是否已滿", said), said
+
+
+@pytest.mark.parametrize("before", ["", "part"])
+def test_data_in_use_is_not_called_deleted(made: Installation, answering: dict[str, Path], before: str) -> None:
+    made.setups = answering
+    assert made.install("4.0.0") == 0, made.reason()
+    (made.home / "config").mkdir(parents=True)
+    (made.home / "config" / "pados.env").touch()
+    for how in filter(None, (before, "in use")):
+        code = made.uninstall_as_windows_does("/DELETEDATA=yes", STAND_IN=f"delete {how}", TEST_HOME=str(made.home))
+    said = made.reason(5)
+    assert code == 2 and made.versions() == {"4.0.0"} and made.registered()
+    assert re.search("Only a part|只刪除了一部分" if before else "nothing was deleted|沒有刪除任何內容", said), said

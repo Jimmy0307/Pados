@@ -149,6 +149,9 @@ It then deletes what PADOS itself makes in the data folder, including the backup
 and so do backups in other folders and the folder `models`: local AI models, also the one for search by meaning. To remove that
 one, run `pados model embedding remove` before you uninstall, or delete the folder afterwards.
 
+Before anything is removed, the uninstaller looks whether another program uses a file of PADOS, first in the data (if it is to be deleted), then in
+the program. It waits up to 30 seconds, and then it stops, says so, and has removed nothing from the part that it looked at.
+
 The uninstaller keeps the data and says so, even if you checked the box, when another PADOS installation of your account uses the
 same data, when PADOS did not make the data folder itself (for example an earlier npm installation), or when the program is damaged.
 
@@ -241,8 +244,8 @@ PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=progra
 had is still there. The uninstaller returns 2, too, when a part of the program could not be deleted: close the program that uses it and
 run it again. 2 also stands for a second setup on the same folder, a file that did not arrive
 correctly, and a new file that another program kept open for longer than 30 seconds (wait a minute, then run it again). The unfinished copy
-then stays in a folder `new-<8 characters>` in the program folder (up to about 320 MB, one for each setup version that failed). The same
-setup uses it again. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
+then stays in a folder `new-<8 characters>` in the program folder (up to about 320 MB). The same
+setup uses it again, or takes a folder with another number when a program still uses it. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
 or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with
 their size at the end and in the log. **You may delete them by hand, but not while a file `setup.pending` is in the program folder:** then they are the version
 before; start PADOS first, which puts them back. Neither program

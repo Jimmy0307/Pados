@@ -11,7 +11,7 @@
 ;              With _?=folder, which waits for the end, uninstall.exe itself stays: a program cannot delete its own file)
 ;              3 (uninstall) the program is gone, and the data was kept although its deletion was asked for
 ;
-; The new version is copied to a folder of its own (new-BUILD) and every file of it is compared with pados-files.txt. Only then
+; The new version is copied to a folder of its own (new-BUILD, or another number when a program uses what is there) and every file of it is compared with pados-files.txt. Only then
 ; the folders change places (launcher/switch.c). setup.pending exists from the first change until the last: what a killed setup left
 ; is then undone by the next setup or the next start of PADOS. Mixed or half-copied files never start, because every
 ; start compares the files with the list (launcher/launcher.c). setup.lock is held open, so that a second setup is refused.
@@ -37,7 +37,7 @@ SetOverwrite on
 !include "nsDialogs.nsh"
 
 !define LAUNCH '"$PLUGINSDIR\PADOS.exe" --root "$INSTDIR" --report "$PLUGINSDIR\report.txt"'
-!define NEW "$INSTDIR\new-${BUILD}"
+!define TRIES 60  ; each half a second, for a file that another program uses; the same time as in launcher/check.c for the setup
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 
 Name "PADOS"
@@ -65,6 +65,7 @@ Var Reason
 Var GuardSaid
 Var HomeKnown
 Var Held
+Var NewName  ; the folder in $INSTDIR for the copy of the new version
 Var Made  ; "yes": this setup made the program folder
 Var Helper  ; the open file of the launcher that this setup uses
 
@@ -406,7 +407,7 @@ FunctionEnd
 ; launcher/switch.c moves the folders, checks every file once more in its place, and undoes all of it when one step fails.
 Function Switch
   ClearErrors
-  ExecWait '${LAUNCH} switch new-${BUILD}' $R9
+  ExecWait '${LAUNCH} switch $NewName' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call RefuseReported
@@ -431,7 +432,7 @@ Function WriteRecord
   ${If} ${Errors}
     Return
   ${EndIf}
-  ${For} $R3 1 20  ; a virus scanner can hold it for a moment
+  ${For} $R3 1 ${TRIES}  ; a virus scanner can hold it for a moment
     System::Call 'kernel32::MoveFileExW(w "$INSTDIR\install.txt.new", w "$INSTDIR\install.txt", i 9) i .R2'  ; REPLACE, WRITE_THROUGH
     ${If} $R2 != 0
       ClearErrors
@@ -444,7 +445,7 @@ FunctionEnd
 
 ; From here on the new version counts. While setup.pending is there, the next start would undo it: so it must be gone.
 Function Finish
-  ${For} $R0 1 20
+  ${For} $R0 1 ${TRIES}
     Delete "$INSTDIR\setup.pending"
     ${IfNot} ${FileExists} "$INSTDIR\setup.pending"
       ClearErrors
@@ -461,7 +462,7 @@ FunctionEnd
 ; File /r writes through a junction, and the folder of an earlier try can have one.
 Function ClearWay
   ClearErrors
-  ExecWait '${LAUNCH} links new-${BUILD}' $R9
+  ExecWait '${LAUNCH} links $NewName' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call UnlockFolder
@@ -521,7 +522,7 @@ FunctionEnd
 Function CheckNew
   DetailPrint "$(TextChecking)"
   ClearErrors
-  ExecWait '"$PLUGINSDIR\PADOS.exe" --root "${NEW}" --report "$PLUGINSDIR\report.txt" check --flush --quiet' $R9
+  ExecWait '"$PLUGINSDIR\PADOS.exe" --root "$INSTDIR\$NewName" --report "$PLUGINSDIR\report.txt" check --flush --quiet' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call ReadFailure
@@ -532,6 +533,44 @@ Function CheckNew
       !insertmacro Refuse "$(TextNewInUse)"
     ${EndIf}
     !insertmacro Refuse "$(TextBadCopy)"
+  ${EndIf}
+FunctionEnd
+
+; $Held = "uninstall.exe" when a program uses it: with a full disk nobody should look for one.
+Function LookAtUninstaller
+  StrCpy $Held ""
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\uninstall.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p .R1 ?e'  ; GENERIC_WRITE
+  Pop $R2
+  ${If} $R1 != -1
+    System::Call 'kernel32::CloseHandle(p R1)'
+  ${ElseIf} $R2 = 32
+    StrCpy $Held "uninstall.exe"
+  ${EndIf}
+FunctionEnd
+
+; Another program uses the folder that an earlier run of this setup left. It stays as it is and is named at the end, like all old folders.
+Function FreshName
+  System::Call 'kernel32::GetTickCount() i .R0'
+  ${Do}
+    IntFmt $NewName "new-%08x" $R0
+    ${IfNot} ${FileExists} "$INSTDIR\$NewName"
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R0 $R0 + 1
+  ${Loop}
+FunctionEnd
+
+; A file that is open can be written, and then its folder cannot be moved. One that is only in the memory of a program is found by the copying.
+Function LookAtNew
+  ${IfNot} ${FileExists} "$INSTDIR\$NewName\*.*"
+    Return
+  ${EndIf}
+  ClearErrors
+  ExecWait '${LAUNCH} unused $NewName' $R9
+  ${If} ${Errors}
+  ${OrIf} $R9 != "0"
+    Call ReadReport
+    Call FreshName
   ${EndIf}
 FunctionEnd
 
@@ -549,19 +588,33 @@ Section "PADOS"
   Call FinishInterrupted
   Call StopRunning
   Call ProtectFolder
+  StrCpy $NewName "new-${BUILD}"
   Call ClearWay  ; the first helper that must work: before anything is written
   Call WriteFirst
-  SetOutPath "${NEW}"
-  ClearErrors
-  File /r "${STAGE}\*.*"
-  SetOutPath "$INSTDIR"
-  ${If} ${Errors}
-    !insertmacro Refuse "$(TextNotCopied)"
-  ${EndIf}
+  Call LookAtNew
+  ${Do}
+    StrCpy $R8 "fresh"
+    ${If} ${FileExists} "$INSTDIR\$NewName\*.*"
+      StrCpy $R8 "left by an earlier run"
+    ${EndIf}
+    SetOutPath "$INSTDIR\$NewName"
+    ClearErrors
+    SetOverwrite try  ; a file in use sets the error flag, and no window of NSIS asks about it
+    File /r "${STAGE}\*.*"
+    SetOverwrite on
+    SetOutPath "$INSTDIR"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    ${If} $R8 == "fresh"
+      !insertmacro Refuse "$(TextNotCopied)"
+    ${EndIf}
+    Call FreshName
+  ${Loop}
   Call CheckNew
   Call Switch  ; setup.pending exists from here on: a setup that ends now is undone by the next start
-  RMDir "${NEW}"
-  ${For} $R0 1 20  ; a virus scanner can still read the one that WriteFirst wrote
+  RMDir "$INSTDIR\$NewName"
+  ${For} $R0 1 ${TRIES}  ; a virus scanner can still read the one that WriteFirst wrote
     ClearErrors
     WriteUninstaller "$INSTDIR\uninstall.exe"
     ${IfNot} ${Errors}
@@ -571,10 +624,14 @@ Section "PADOS"
   ${Next}
   Call WriteRecord
   ${If} ${Errors}
-  ${OrIf} $R0 > 20
+  ${OrIf} $R0 > ${TRIES}
+    Call LookAtUninstaller
     Call Undo
     Call ReadReport
     Call RefuseHalf
+    ${If} $Held != ""
+      !insertmacro Refuse "$(TextInUse) ($Held)"
+    ${EndIf}
     !insertmacro Refuse "$(TextNotCopied)"
   ${EndIf}
   Call Finish
@@ -675,7 +732,8 @@ Section "Uninstall"
     Call un.ReadFailure
     Call un.RefuseLeft
   ${EndIf}
-  ${For} $R8 1 20  ; a virus scanner can hold a file for a moment
+  Call un.LookForUsed
+  ${For} $R8 1 ${TRIES}  ; a virus scanner can hold a file for a moment
   ; Only the folders and files that the setup makes; anything else in the folder stays.
   RMDir /r "$INSTDIR\node"
   RMDir /r "$INSTDIR\cli"

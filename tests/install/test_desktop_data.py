@@ -370,7 +370,7 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
-    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8}
+    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8, "IN_USE": 9}
 
 
 def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:

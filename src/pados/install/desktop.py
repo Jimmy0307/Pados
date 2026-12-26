@@ -48,7 +48,7 @@ _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = launcher_turn.EVENT, 0x0002
 ENDED_AT_THE_LIMIT = 42  # the code of the start program for it
-EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8}
+EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8, "IN_USE": 9}
 Step = Callable[[str], None]
 
 
@@ -509,7 +509,7 @@ def _named_when_closed(program: Program) -> Iterator[None]:
     """"PermissionError" helps nobody, when a folder that only administrators can open is the reason."""
     try:
         yield
-    except PermissionError:
+    except (PermissionError, desktop_data.PartlyDeleted):
         _is_ours(program.home())
         open_folders(program.home())
         raise
@@ -519,6 +519,17 @@ def _asker(options: argparse.Namespace) -> Callable[[str], bool]:
     if options.yes or options.json:
         return lambda _: bool(options.yes)
     return desktop_texts.ask
+
+
+def _failure(command: str, error: Exception) -> dict[str, Any]:
+    """An error of the system has no code of PADOS. ``delete-data`` lets one through only when it has deleted nothing."""
+    code = str(getattr(error, "code", "DATA_NOT_DELETED" if command == "delete-data" and isinstance(error, OSError) else type(error).__name__))
+    detail = getattr(error, "detail", "") or (Path(str(error.filename)).name if code == "DATA_NOT_DELETED" and isinstance(error, OSError) and error.filename else "")
+    return {"status": "IN_USE" if code == desktop_data.DataInUse.code else "FAILED", "code": code, "detail": detail}
+
+
+def _is_shown(options: argparse.Namespace, result: Mapping[str, Any]) -> bool:
+    return not options.quiet and (options.command in {"status", "stop"} or options.command == "delete-data" and result.get("code") in desktop_texts.OF_DELETION)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -534,8 +545,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         with _named_when_closed(program):
             result = COMMANDS[options.command](program, options)
     except (DesktopError, ConfigFileError, KeyStoreError, LifecycleBusy, ValueError, OSError) as error:
-        result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
-    shown = not options.quiet and (options.command in {"status", "stop"} or result.get("code") == "DATA_FROM_ANOTHER_PLACE" and options.command == "delete-data")
+        result = _failure(options.command, error)
+    shown = _is_shown(options, result)
     if (options.json or shown) and not launcher_turn.take():
         return ENDED_AT_THE_LIMIT  # the start program gives the answer
     if options.json:

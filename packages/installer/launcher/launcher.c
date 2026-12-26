@@ -7,7 +7,7 @@
  *
  *   [--root FOLDER] [--limit SECONDS] [--report FILE] COMMAND ...
  *     check [--flush]                         only the check
- *     switch new-xxxxxxxx | undo | links [new-xxxxxxxx]      for the setup program (switch.c, links.c), which holds setup.lock
+ *     switch new-xxxxxxxx | undo | links [new-xxxxxxxx] | unused [new-xxxxxxxx]      for the setup program (switch.c, links.c, free.c), which holds setup.lock
  *     names FOLDER                            for the setup program: can PostgreSQL read the names of the root and of the data folder? (names.c)
  *     open | start | status | stop | delete-data [...]    python -m pados.install.desktop
  *     cli ...                                 the command line (node cli\bin\pados.js); runs as long as it needs
@@ -217,9 +217,10 @@ static BOOL is_option(const wchar_t *text) {
 
 static BOOL read_command(Options *options) {
     options->cli = wcscmp(options->command, L"cli") == 0;
-    options->folders = wcscmp(options->command, L"switch") == 0 || wcscmp(options->command, L"undo") == 0 || wcscmp(options->command, L"links") == 0;
+    static const wchar_t *const of_setup[] = {L"switch", L"undo", L"links", L"unused"};
+    for (size_t i = 0; i < ARRAYSIZE(of_setup); i++) options->folders |= wcscmp(options->command, of_setup[i]) == 0;
     options->down |= wcscmp(options->command, L"stop") == 0 || wcscmp(options->command, L"delete-data") == 0;
-    if (wcscmp(options->command, L"links") == 0) return options->named_root;
+    if (wcscmp(options->command, L"links") == 0 || wcscmp(options->command, L"unused") == 0) return options->named_root;
     if (wcscmp(options->command, L"names") == 0) return options->named_root && options->folder != NULL;
     if (options->folders) return options->named_root && (options->folder != NULL) == (wcscmp(options->command, L"switch") == 0);
     if (options->cli || wcscmp(options->command, L"check") == 0) return TRUE;
@@ -455,7 +456,9 @@ static BOOL look(const Options *options, Finding *found, int *code) {
 
 static Switched change(const Options *options, wchar_t *name) {
     if (wcscmp(options->command, L"switch") == 0) return make_switch(options->root, options->folder, name);
-    BOOL good = wcscmp(options->command, L"undo") == 0 ? undo_switch(options->root, name) : remove_links(options->root, options->folder, name);
+    BOOL good = wcscmp(options->command, L"undo") == 0     ? undo_switch(options->root, name)
+                : wcscmp(options->command, L"unused") == 0 ? nothing_used(options->root, options->folder, name)
+                                                           : remove_links(options->root, options->folder, name);
     return good ? SWITCHED : HALF_SWITCHED;
 }
 

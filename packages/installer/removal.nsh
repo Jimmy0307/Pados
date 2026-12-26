@@ -127,6 +127,9 @@ Function un.RefuseStopped
   ${If} $DataState == "part"
     !insertmacro Refuse "$(TextDataPart)"
   ${EndIf}
+  ${If} $R9 == "9"
+    !insertmacro Refuse "$(TextDataInUse)"
+  ${EndIf}
   !insertmacro Refuse "$(TextNotRemoved)"
 FunctionEnd
 
@@ -160,6 +163,7 @@ FunctionEnd
 ; What to do with the answer $R9 of the program: go on, go on and say that the data is kept ($Kept), or end here.
 Function un.CheckStopped
   ${If} $R9 == "4"
+  ${OrIf} $R9 == "9"  ; a file of the data is in use, and nothing was deleted
     Call un.RefuseStopped
   ${EndIf}
   Call un.LookForPrograms
@@ -253,6 +257,23 @@ Function un.RefuseLeft
   !insertmacro Refuse "$(TextLeft)"
 FunctionEnd
 
+; Before the first file goes: when another program uses one, nothing of the program is removed (launcher/free.c). What is taken after this
+; look is tried again for as long.
+Function un.LookForUsed
+  ClearErrors
+  ExecWait '${LAUNCH} unused' $R9
+  ${IfNot} ${Errors}
+  ${AndIf} $R9 == "0"
+    Return
+  ${EndIf}
+  Call un.ReadFailure
+  ${If} $R4 != "FILE_IN_USE$\r$\n"  ; the code, from ReadReport
+    Call un.RefuseLeft
+  ${EndIf}
+  Call un.SayData
+  !insertmacro Refuse "$(TextProgramInUse)"
+FunctionEnd
+
 ; Below a folder "Startup" the user can have an entry with this name that starts something else: it stays. $OwnStart = "yes": it starts this
 ; very program, "unknown": it could not be read. IShellLinkW::GetPath, through IPersistFile::Load.
 Function un.FindStart
@@ -300,7 +321,7 @@ Function un.RemoveStart
   ${If} $OwnStart != "yes"
     Return
   ${EndIf}
-  ${For} $R8 1 20
+  ${For} $R8 1 ${TRIES}
     Delete "$SMSTARTUP\$AppId.lnk"
     ${IfNot} ${FileExists} "$SMSTARTUP\$AppId.lnk"
       Return
@@ -315,7 +336,7 @@ FunctionEnd
 Function un.RemoveLast
   StrCpy $Damaged "install.txt"
   SetFileAttributes "$INSTDIR\install.txt" NORMAL
-  ${For} $R8 1 20
+  ${For} $R8 1 ${TRIES}
     System::Call 'kernel32::CreateFileW(w "$INSTDIR\install.txt", i 0x10000, i 1, p 0, i 3, i 0x200000, p 0) p .r9'  ; DELETE
     ${If} $9 != -1
       ${ExitFor}
@@ -339,7 +360,7 @@ Function un.RemoveLast
 FunctionEnd
 
 Function un.RemoveUninstaller
-  ${For} $R8 1 20
+  ${For} $R8 1 ${TRIES}
     StrCpy $Damaged ""
     Delete "$INSTDIR\uninstall.exe"
     !insertmacro NameLeft "uninstall.exe"
@@ -352,7 +373,7 @@ FunctionEnd
 
 ; What goes with its last handle can stay for a moment, when another program looks at it. $Damaged = the file that stays, or "".
 Function un.WaitForLast
-  ${For} $R8 1 20
+  ${For} $R8 1 ${TRIES}
     StrCpy $Damaged ""
     !insertmacro NameLeft "install.txt"
     !insertmacro NameLeft "setup.lock"
