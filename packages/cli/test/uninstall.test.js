@@ -8,11 +8,18 @@ const path = require('node:path');
 const { makeRuntime, runCli, temporary } = require('./helpers');
 
 const VERSION = '9.9.9';
+const COPY = `python-${'0a'.repeat(12)}`;
 
 function put(file, content = '') {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
   return file;
+}
+
+// What src/pados/execution/contained_program.py makes.
+function programCopy(folder, files = ['python.exe', 'Lib/json/__init__.py']) {
+  for (const name of files) put(path.join(folder, name), name);
+  put(path.join(folder, 'pados-copy.json'), JSON.stringify(Object.fromEntries(files.map((name) => [name, 'a'.repeat(64)]))));
 }
 
 function uninstall(home, ...flags) {
@@ -32,8 +39,11 @@ function installation(root) {
   put(path.join(home, 'runtime', `${VERSION}.partial-4000000`, 'python', 'python.exe'));
   put(path.join(home, 'runtime', `${VERSION}.replaced-1798211562763-77`, 'python', 'python.exe'));
   for (const name of ['lifecycle.json', 'services.json', 'postgres.lock', 'setup-unfinished', '.new-place.json.0a1b2c3d4e5f.tmp', 'postgres-users/12-34']) put(path.join(home, 'state', name));
-  put(path.join(home, 'cache', 'undo-20261227010000', 'x'));
-  put(path.join(home, 'cache', 'contained', 'python-0a', 'python.exe'));
+  fs.mkdirSync(path.join(home, 'cache', 'undo-20261226010000', 'files'), { recursive: true }); // an earlier version made no mark, and left no file
+  const undo = path.join(home, 'cache', 'undo-20261227010000');
+  put(path.join(undo, 'pados-undo.json'), JSON.stringify({ schema: 'pados.install.undo-folder.v1', folder: 'undo-20261227010000', undo: 'a'.repeat(32) }));
+  fs.mkdirSync(path.join(undo, 'files'));
+  programCopy(path.join(home, 'cache', 'contained', COPY));
   put(path.join(home, 'data', 'mine.txt'), 'mine');
   return home;
 }
@@ -66,6 +76,54 @@ test('files of a person inside an installation are named and stay', (t) => {
   for (const file of mine) assert.ok(fs.existsSync(file), file);
   assert.deepEqual(['cache', 'runtime', 'state'].map((name) => fs.readdirSync(path.join(home, name))), [['only-copy.txt'], ['my-engine'], ['paper.txt']]);
   assert.match(uninstall(home, '--all-data').all_data_steps.join('\n'), /look through/);
+});
+
+test('a folder of the cache is only ours with what PADOS writes into it', (t) => {
+  const home = installation(temporary(t));
+  const cache = path.join(home, 'cache');
+  const mine = [put(path.join(cache, 'contained', 'customer-original.bin'), 'mine'), put(path.join(cache, 'contained', 'data-things', 'a.txt'), 'mine')];
+  mine.push(put(path.join(cache, 'undo-20261227010101', 'notes.txt'), 'mine'));
+  mine.push(put(path.join(cache, 'undo-20261227010102', 'pados-undo.json'), JSON.stringify({ schema: 'pados.install.undo-folder.v1', folder: 'undo-20261227010000' })));
+  const other = path.join(cache, 'contained', `data-${'0b'.repeat(12)}`);
+  programCopy(other); // and somebody put a file into it
+  mine.push(put(path.join(other, 'Lib', 'my-notes.txt'), 'mine'));
+  const half = path.join(cache, 'contained', `${COPY}.4000000.building`);
+  mine.push(put(path.join(half, 'python.exe'), 'a copy that was killed has no list yet'));
+  const plan = uninstall(home, '--apply');
+  for (const file of mine) assert.ok(fs.existsSync(file), file);
+  assert.deepEqual(plan.not_made_by_pados.sort(), [mine[0], path.dirname(mine[1]), path.dirname(mine[2]), path.dirname(mine[3]), other, half].sort());
+  assert.ok(!fs.existsSync(path.join(cache, 'contained', COPY)));
+  assert.ok(!fs.existsSync(path.join(cache, 'undo-20261227010000')) && !fs.existsSync(path.join(cache, 'undo-20261226010000')));
+});
+
+test('an uninstall writes nothing into a folder that is not of PADOS', (t) => {
+  const root = temporary(t);
+  for (const [name, content] of [['lifecycle.json', '{"mine": true}'], ['lifecycle.json', '{"command": "build", "pid": 4, "mine": 1}'], ['lifecycle.id', 'my own number']]) {
+    const home = path.join(root, `project-${content.length}`);
+    const file = put(path.join(home, 'state', name), content);
+    assert.deepEqual(uninstall(home, '--apply').not_made_by_pados, [file]);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    assert.deepEqual(fs.readdirSync(path.join(home, 'state')), [name]);
+  }
+});
+
+test('the note of the command that runs is never written over a file or through a link of somebody else', (t) => {
+  const root = temporary(t);
+  const home = installation(root);
+  const file = put(path.join(home, 'state', 'lifecycle.json'), '{"mine": true}');
+  const { withLifecycle } = require('../lib/lifecycle-lock');
+  return withLifecycle({ home }, 'up', () => assert.equal(fs.readFileSync(file, 'utf8'), '{"mine": true}')).then(async () => {
+    fs.rmSync(file);
+    const outside = put(path.join(root, 'outside.json'), 'mine');
+    try {
+      fs.symlinkSync(outside, file, 'file');
+    } catch (error) {
+      if (error.code === 'EPERM') return t.diagnostic('this Windows account may not make links to files');
+      throw error;
+    }
+    await withLifecycle({ home }, 'up', () => undefined);
+    return assert.equal(fs.readFileSync(outside, 'utf8'), 'mine');
+  });
 });
 
 test('a linked folder is not followed', (t) => {

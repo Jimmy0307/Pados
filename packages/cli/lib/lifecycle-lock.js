@@ -23,7 +23,7 @@ function lockName(home) {
   }
   const id = fs.readFileSync(file, 'utf8').trim();
   if (!/^[0-9a-f]{32}$/.test(id)) {
-    throw new PadosError('PADOS_BUSY', { cause: `The file ${file} is damaged.`, action: 'delete that file, then try again' });
+    throw new PadosError('PADOS_BUSY', { cause: `The file ${file} is damaged, or another program made it.`, action: 'look into that file; delete it if you do not need it, then try again' });
   }
   return process.platform === 'win32' ? `\\\\.\\pipe\\pados-${id}` : `\0pados-${id}`;
 }
@@ -38,6 +38,25 @@ function tryLock(name) {
 
 const infoFile = (home) => path.join(layout(home).state, 'lifecycle.json');
 
+// The note that `withLifecycle` writes, and nothing else: PADOS_HOME can name a project that has a file of this name.
+function isInfo(file) {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+  try {
+    const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Object.keys(info).sort().join() === 'command,pid' && typeof info.command === 'string' && Number.isInteger(info.pid);
+  } catch {
+    return false;
+  }
+}
+
+const isId = (file) => Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) && /^[0-9a-f]{32}\s*$/.test(fs.readFileSync(file, 'latin1').slice(0, 64));
+
+// It only tells another command what this one is, so it can be left out.
+function writeInfo(home, info) {
+  const file = infoFile(home);
+  if (!fs.lstatSync(file, { throwIfNoEntry: false }) || isInfo(file)) fs.writeFileSync(file, JSON.stringify(info));
+}
+
 function busy(home) {
   let command = 'another command';
   try {
@@ -46,8 +65,10 @@ function busy(home) {
   return new PadosError('PADOS_BUSY', { cause: `PADOS is busy with ${command}. Nothing was done.` });
 }
 
-async function withLifecycle(ctx, command, work, { waitMs = WAIT_MS } = {}) {
+// `create: false`: the folder may not be of PADOS, so nothing is written there. Without the number no command ever took this lock.
+async function withLifecycle(ctx, command, work, { waitMs = WAIT_MS, create = true } = {}) {
   const { home } = ctx;
+  if (!create && !isId(path.join(layout(home).state, 'lifecycle.id'))) return work();
   if (held.has(home) || !fs.existsSync(home) || !['win32', 'linux'].includes(process.platform)) return work();
   const name = lockName(home);
   const deadline = Date.now() + waitMs;
@@ -59,7 +80,7 @@ async function withLifecycle(ctx, command, work, { waitMs = WAIT_MS } = {}) {
   }
   held.add(home);
   try {
-    fs.writeFileSync(infoFile(home), JSON.stringify({ command, pid: process.pid }));
+    writeInfo(home, { command, pid: process.pid });
     return await work();
   } finally {
     held.delete(home);
@@ -69,4 +90,4 @@ async function withLifecycle(ctx, command, work, { waitMs = WAIT_MS } = {}) {
 
 const holds = (home) => held.has(home);
 
-module.exports = { withLifecycle, holds };
+module.exports = { withLifecycle, holds, isId, isInfo };
