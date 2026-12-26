@@ -14,10 +14,13 @@ import os
 import secrets
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from enum import Enum
 from pathlib import Path
 
-from pados.enterprise.key_store import PLACE, InstallationSecrets
+from pados.connectivity.storage import store_lock
+from pados.enterprise.key_store import PLACE, InstallationSecrets, scope_of
 from pados.identity import private_folders
 from pados.identity.private_folders import FolderOfAdministrators, closed_folders, is_of_administrators, take_for_account
 from pados.install import home_marker
@@ -45,6 +48,7 @@ MESSAGES = {
 }
 _MARK = "used_here"
 _KEEPS_RIGHTS = 0x8  # FILE_PERSISTENT_ACLS
+_OTHER_SECONDS = 600.0  # another start looks through the whole folder, or makes its files private
 
 
 class Place(Enum):
@@ -97,6 +101,29 @@ def remember(home: Path) -> None:
     InstallationSecrets(home).set(PLACE, mark)
     marker = home_marker.read(home) or {"schema": home_marker.SCHEMA, "programs": []}
     write_text(home / home_marker.MARKER, json.dumps({**marker, _MARK: mark}) + "\n")
+
+
+@contextmanager
+def one_at_a_time(home: Path) -> Iterator[None]:
+    """Two starts at the same moment, as after a double click, would each write a mark, and then the folder and Windows can keep different
+    ones. The lock lies in the temporary folder of this account: before the yes nothing is written into the data folder."""
+    lock = Path(tempfile.gettempdir()) / f"pados-place-{scope_of(home)}"
+    try:
+        with store_lock(lock, timeout=_OTHER_SECONDS):
+            yield
+    finally:
+        with suppress(OSError):  # Windows deletes no file that another start has open
+            lock.with_name(f"{lock.name}.lock").unlink()
+
+
+def take_empty(home: Path) -> Place:
+    """The first start at an empty folder. The caller has ``one_at_a_time``."""
+    place = judge(home)
+    if place is Place.EMPTY:
+        make_private(home)
+        home_marker.claim(home)
+        remember(home)
+    return place
 
 
 def check(home: Path) -> Place:

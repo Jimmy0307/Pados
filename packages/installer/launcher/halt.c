@@ -51,6 +51,11 @@ static BOOL is_below(const wchar_t *path, const wchar_t *folder, const wchar_t *
     return length > 0 && _wcsnicmp(path, folder, length) == 0 && _wcsnicmp(path + length, inner, wcslen(inner)) == 0;
 }
 
+/* Of the program folder itself. PADOS-Data in it is a data folder (record.c): what runs there counts only when it is the one in use. */
+static BOOL is_of_program(const wchar_t *path, const wchar_t *root) {
+    return is_below(path, root, L"") && !is_below(path, root, L"PADOS-Data\\");
+}
+
 static void let_go(Family *family) {
     for (int i = 0; i < family->count; i++) CloseHandle(family->members[i].process);
     family->count = 0;
@@ -85,8 +90,8 @@ static BOOL is_ours_by_name(const Family *family, DWORD id) {
     ProcessName ask = {ULongToHandle(id), {0, sizeof path - sizeof *path, path}};
     if (NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)PROCESS_NAME_OF_ID, &ask, sizeof ask, NULL) < 0) return FALSE;
     path[ask.name.Length / sizeof *path] = 0;
-    return is_below(path, family->root_device, L"") || is_below(path, family->home_device, L"runtime\\")
-           || is_below(path, family->root_short, L"") || is_below(path, family->home_short, L"runtime\\");
+    return is_of_program(path, family->root_device) || is_below(path, family->home_device, L"runtime\\")
+           || is_of_program(path, family->root_short) || is_below(path, family->home_short, L"runtime\\");
 }
 
 static BOOL look(Family *family) {
@@ -106,7 +111,7 @@ static BOOL look(Family *family) {
         }
         if (QueryFullProcessImageNameW(process, 0, path, &length)) {
             if (!GetLongPathNameW(path, full, MAX_PATH)) StringCchCopyW(full, MAX_PATH, path);
-            if (is_below(full, family->root, L"") || is_below(full, family->home, L"runtime\\")) {
+            if (is_of_program(full, family->root) || is_below(full, family->home, L"runtime\\")) {
                 Member one = {entry.th32ProcessID, entry.th32ParentProcessID, process, _wcsicmp(entry.szExeFile, L"postgres.exe") == 0};
                 if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
                     family->members[family->count++] = one;

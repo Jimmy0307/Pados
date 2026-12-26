@@ -260,14 +260,13 @@ def cmd_postgres(args: argparse.Namespace) -> int:
 
 def cmd_place(args: argparse.Namespace) -> int:
     """For the ``pados`` command, before it opens anything in ``PADOS-Data``. ``--claim``: the first setup takes an empty one."""
-    from pados.install import data_place, home_marker
+    from pados.install import data_place
 
     home = _home(args.home)
     place = data_place.judge(home)
     if args.claim and place is data_place.Place.EMPTY:
-        data_place.make_private(home)
-        home_marker.claim(home)
-        data_place.remember(home)
+        with data_place.one_at_a_time(home):
+            place = data_place.take_empty(home)
     _emit({"ok": True, "place": place.value})
     return 0
 

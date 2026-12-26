@@ -289,24 +289,23 @@ def _is_ours(home: Path) -> None:
         data_place.check(home)
 
 
-def _take_place(program: Program, home: Path, confirmed: bool) -> Place:
-    """What was there. ``confirmed``: a person has just said that the data of another place is theirs."""
+def _take_place(program: Program, home: Path, confirmed: bool) -> None:
+    """``confirmed``: a person has just said that the data of another place is theirs."""
     with _coded():
-        place = data_place.judge(home)
-        if place is Place.FROM_ANOTHER and confirmed:
-            carried_data.take_over(program.root, home)
-        data_place.make_ready(home)
-    return place
+        if data_place.judge(home) is Place.NOT_BESIDE:
+            return
+        with data_place.one_at_a_time(home):  # and what the other start left is judged again
+            if data_place.take_empty(home) is Place.FROM_ANOTHER and confirmed:
+                carried_data.take_over(program.root, home)
+            data_place.make_ready(home)
 
 
 def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool], confirmed: bool = False) -> tuple[Address, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
-        place = _take_place(program, home, confirmed)
+        _take_place(program, home, confirmed)
         open_folders(home)
         home_marker.claim(home)
-        if place is Place.EMPTY:
-            data_place.remember(home)
         with store_lock(home / "state" / "desktop", timeout=_OTHER_START_SECONDS):
             problem = None
             if not config_file(home).is_file():

@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from pados.control.security import token_hash
-from pados.enterprise.key_store import DATABASE, InstallationSecrets
+from pados.enterprise.key_store import DATABASE, InstallationSecrets, scope_of
 from pados.identity import fs_security, private_folders
 from pados.install import carried_data, cli, control_token, data_place, desktop, desktop_texts, home_marker, moved_home, postgres_cli
 from pados.install.data_place import Place
@@ -172,6 +176,72 @@ def test_data_that_goes_to_another_place_and_back_works_at_each(tmp_path: Path, 
     for place in (home, other):
         assert token_hash(control_token.read(place) or "") == read_config(config_file(place))[control_token.HASH_KEY].upper()
     assert _open(program)["status"] == "RUNNING" and len(asked) == 2
+
+
+@pytest.mark.parametrize("back", [False, True], ids=["at B", "back at A"])
+def test_a_token_is_healed_only_where_the_data_is_known(tmp_path: Path, asked: Asked, back: bool, capsys: pytest.CaptureFixture[str]) -> None:
+    """A -> B -> A. ``heal`` repairs a token that does not fit without a question. In data from another place it never fits, and that is
+    the question of a person: before the yes the token that Windows keeps for this place stays, and so does the folder."""
+    program = _program(tmp_path / "a")
+    home = program.root / moved_home.FOLDER
+    home.mkdir()
+    kept = control_token.stored(_data(home))
+    there, other = _carry(home, tmp_path / "b")
+    if back:
+        _open(there)
+        shutil.copytree(other, tmp_path / "back")
+        home.rename(tmp_path / "gone")
+        (tmp_path / "back").rename(home)
+    place, where, stored = (home, program, kept) if back else (other, there, None)
+    before = _state(place)
+    assert cli.main(["serve", "--instance-id", "x", "--home", str(place)]) == cli.EXIT_ERROR
+    assert "DATA_FROM_ANOTHER_PLACE" in capsys.readouterr().out
+    assert _state(place) == before and control_token.stored(place) == stored
+    _open(where)
+    assert control_token.heal(place) is False, "after the yes it fits already"
+    assert control_token.stored(place) not in {None, kept}
+    text = config_file(place).read_text(encoding="utf-8")
+    config_file(place).write_text(text.replace(read_config(config_file(place))[control_token.HASH_KEY], "AB" * 32), encoding="utf-8")
+    count = len(asked)
+    assert data_place.check(place) is Place.KNOWN and control_token.heal(place) is True and len(asked) == count
+    assert token_hash(control_token.read(place) or "") == read_config(config_file(place))[control_token.HASH_KEY].upper()
+
+
+def _both_at_once(program: Program, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two starts that meet right before the folder is made ready, when nothing keeps them apart."""
+    meet, ready = threading.Barrier(2), data_place.make_private
+
+    def slowly(home: Path) -> None:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            meet.wait(0.5)
+        ready(home)
+
+    monkeypatch.setattr(data_place, "make_private", slowly)
+    with ThreadPoolExecutor(2) as two:
+        assert [answer["status"] for answer in two.map(lambda _: _open(program), range(2))] == ["RUNNING"] * 2
+    assert not list(Path(tempfile.gettempdir()).glob(f"pados-place-{scope_of(program.home())}*"))
+
+
+def test_two_first_starts_at_the_same_moment_leave_one_mark(tmp_path: Path, asked: Asked, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A double click. With a mark of each the next start would ask the person whose data it is."""
+    program = _program(tmp_path / "a")
+    home = program.root / moved_home.FOLDER
+    home.mkdir()
+    monkeypatch.setattr(desktop, "first_setup", lambda _program, home: _write(config_file(home), "PADOS_API_PORT=9\n"))
+    marks: list[Path] = []
+    remember = data_place.remember
+    monkeypatch.setattr(data_place, "remember", lambda home: (marks.append(home), remember(home)))
+    _both_at_once(program, monkeypatch)
+    assert marks == [home] and data_place.judge(home) is Place.KNOWN and asked == []
+
+
+def test_two_confirmed_starts_at_the_same_moment_take_the_data_over_once(carried: tuple[Portable, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    program, home = carried
+    taken: list[Path] = []
+    take_over = carried_data.take_over
+    monkeypatch.setattr(carried_data, "take_over", lambda root, home: (taken.append(home), take_over(root, home)))
+    _both_at_once(program, monkeypatch)
+    assert taken == [home] and data_place.judge(home) is Place.KNOWN
 
 
 def test_a_mark_in_the_folder_alone_is_no_yes(carried: tuple[Portable, Path]) -> None:

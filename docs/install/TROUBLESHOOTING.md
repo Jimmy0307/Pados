@@ -45,6 +45,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `DATA_FOLDER_IS_A_LINK` | `PADOS-Data` or a folder in it is a link or junction; nothing was changed | put a real folder there |
 | `DATA_WITH_UNFINISHED_UPDATE` | an update of this data was interrupted at its earlier place; nothing was changed | put the folder back, start PADOS there once, stop it, and carry it again |
 | `DATA_FOLDER_NOT_WRITABLE` | `PADOS-Data` beside the portable program cannot be written: a write-protected disk, or a folder of another account; nothing was changed | copy the folder of PADOS to a place where you may write |
+| `DATA_FOLDER_NOT_USABLE` | `pados` cannot use `PADOS-Data` beside the portable program; the message ends with the reason, one of the codes above. With `NO_ANSWER` the check itself did not run | see the row of that code; with `NO_ANSWER` start `PADOS.exe`, which names a damaged program file |
 | `DATA_NOT_MOVED` | the portable folder was carried to another place, and the databases could not be told | start PADOS again; the step is repeated |
 | `API_NOT_ANSWERING` | PADOS runs, but its address is answered by something else | `pados down`, then `pados up` |
 | `DATABASE_DRIVER_UNAVAILABLE` | Linux: libpq is not installed | install `libpq5` (Debian/Ubuntu) or `libpq` (Fedora/RHEL); PADOS never installs it for you |
