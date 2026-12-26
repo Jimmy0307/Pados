@@ -329,6 +329,6 @@ function tail(text, lines = 20) {
 }
 
 module.exports = {
-  MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, directoryOf, directoryFor, readManifest, installRuntime,
+  MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, directoryOf, directoryFor, readManifest, readManifestOrNull, installRuntime,
   refuseLongPaths, verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, workingDirectory, runPython, terminalStdio, tail,
 };
