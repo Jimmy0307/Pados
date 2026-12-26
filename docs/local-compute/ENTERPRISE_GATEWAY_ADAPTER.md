@@ -52,12 +52,17 @@ Control Center references it from the owner's provider setup.
 | `rate_limit_headers` | `retry_after`, optional `remaining` and `reset` header names. |
 | `idempotency` | `header_name` and `honoured`. `honoured: true` is the gateway owner's declaration that a repeated key has no second side effect. |
 | `max_context_tokens` | Upper bound checked before a call. |
+| `public_only` | Default `false`. `true`: every connection first looks at the addresses of the host name and goes only to a public one (`GATEWAY_ADDRESS_NOT_PUBLIC` otherwise). |
 | `policy` | `max_classification` (default `PUBLIC`; `RESTRICTED` is refused) and `execution_enabled` (default `false`: health and discovery only). |
 
 For a public API in the OpenAI format nobody has to write this file: **Add a cloud API** on the page **AI models &
 connections** (`POST /control/provider-templates/openai-compatible`, control token only) makes it from the address, the window
 and the **name** of the environment variable with the key. The file goes to the owner's settings, the connection is off, and
 nothing is contacted. The address must be public `https`; the highest level is `INTERNAL`; the key itself is refused.
+The file says `public_only`, so a name that leads into a private network later is refused at the moment of the connection, before the
+key or any text leaves. A proxy or VPN program that answers names with made-up private addresses is refused too. Your own server in
+a private network is connected with a contract of its own or as a compute node, not with this form. A file made before this rule has no
+`public_only`; make the connection again to get it.
 A chat call is sent once, because these services do not promise that a repeated key has no second effect.
 
 JSON paths are a small closed language: `a.b`, `a[0]`, `a[*].id`. Any credential-looking value anywhere in the file
@@ -69,6 +74,7 @@ refuses the whole contract (`GATEWAY_CONTRACT_CONTAINS_SECRET`).
 |---|---|---|---|---|
 | `GATEWAY_NETWORK_UNREACHABLE` | connect refused or connect timeout (VPN or private network down) | NO | yes | yes |
 | `GATEWAY_DNS_FAILED` | host name not resolvable | NO | yes | yes |
+| `GATEWAY_ADDRESS_NOT_PUBLIC` | the contract says `public_only` and the name leads to a private address; nothing is sent | NO | yes | no |
 | `GATEWAY_TLS_FAILED` | handshake or certificate error | NO | yes | no |
 | `GATEWAY_AUTH_FAILED` | 401 / 403 or a mapped code | NO | no | no |
 | `GATEWAY_AUTH_NOT_CONFIGURED` | the referenced environment variable is not set; nothing is sent | NO | no | no |
@@ -84,11 +90,15 @@ refuses the whole contract (`GATEWAY_CONTRACT_CONTAINS_SECRET`).
 | `GATEWAY_NOT_AUTHORIZED_FOR_EXECUTION` | execution disabled, classification missing or above the ceiling, or RESTRICTED | NO | — | no |
 | `GATEWAY_WRITE_OUTCOME_UNKNOWN` | a chat call that may have reached the gateway got no usable answer, and no honoured key allows a re-send; the detail carries `cause` | UNKNOWN | — | never |
 
+Rate-limit headers and the reason why an answer ended are kept only when they are a number, a time or a known word.
 Provider text never leaves the adapter; only codes, HTTP status, counters and hashes do. Each code has a
 plain-language explanation (English in `EXPLANATIONS`, zh-TW in the web catalogue).
 
 ## Retry and circuit policy
 
+- **Before every attempt**, also after waiting in the queue and before a repeat, PADOS reads again whether the connection is on, still allowed
+  for the project and its level, and whether the price is still covered by what the person approved. **Stop** ends the pause
+  before a repeat. An attempt that has already left cannot be called back.
 - **Reads** (`health`, discovery) retry with exponential backoff and jitter through the existing
   `pados.operability.resilience.retry_call`, bounded by `max_attempts` and by any caller deadline.
 - **Chat** is retried only when `idempotency.honoured` is true. The same key is sent on every attempt (a node job
