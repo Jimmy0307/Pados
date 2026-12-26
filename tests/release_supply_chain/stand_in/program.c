@@ -43,6 +43,16 @@ static int delete_data(const char *how) {
     return 0;
 }
 
+/* As pados.install.desktop: whoever takes the turn first gives the only answer. TRUE when there is no such turn. */
+static BOOL take_turn(void) {
+    char name[64] = "";
+    HANDLE turn;
+    if (!GetEnvironmentVariableA("PADOS_LAUNCHER_EVENT", name, sizeof name)) return TRUE;
+    strcat_s(name, sizeof name, "-answer");
+    turn = OpenEventA(SYNCHRONIZE, FALSE, name);
+    return !turn || WaitForSingleObject(turn, 0) == WAIT_OBJECT_0;
+}
+
 int main(int count, char **words) {
     char does[64] = "";
     GetEnvironmentVariableA("STAND_IN", does, sizeof does);
@@ -63,6 +73,13 @@ int main(int count, char **words) {
         start_grandchild(grandchild);
         fflush(stdout);
         strcpy_s(does, sizeof does, "hang");
+    }
+    if (strncmp(does, "answer ", 7) == 0) { /* gives its answer, and ends only so many seconds later with 7 */
+        if (!take_turn()) return 42;
+        printf("{\"status\": \"RUNNING\"}\n");
+        fflush(stdout);
+        Sleep(1000 * atoi(does + 7));
+        return 7;
     }
     if (strcmp(does, "server") == 0) { /* the server is up, and then this program waits for a person */
         char name[64] = "";

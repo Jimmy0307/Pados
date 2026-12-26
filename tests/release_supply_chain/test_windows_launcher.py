@@ -198,6 +198,30 @@ def test_the_limit_ends_the_whole_job_before_it_is_reported(program: Path) -> No
     assert [_end_of_a_grandchild(program, 6) for _ in range(3)] == [(True, 42)] * 3
 
 
+def _answered_before_the_limit(program: Path, seconds_more: int) -> subprocess.CompletedProcess[bytes]:
+    """The child gives its answer before the limit and ends ``seconds_more`` after it. A slow machine gets a longer limit."""
+    for limit in (3, 12, 48):
+        done = made.run(program / "pados-run.exe", "--limit", str(limit), "start", "--json", seconds=limit + 60,
+                        STAND_IN=f"answer {limit + seconds_more}")
+        if b"RUNNING" in done.stdout:
+            return done
+    raise AssertionError(f"the stand-in did not answer in time: {done}")
+
+
+def test_an_answer_that_was_given_at_the_limit_stays_the_only_one(program: Path) -> None:
+    """Seen in an acceptance: PADOS ran and had said so, its program was just ending, and then "timed out" stood behind the answer."""
+    done = _answered_before_the_limit(program, 2)
+    assert (json.loads(done.stdout), done.returncode) == ({"status": "RUNNING"}, 7)
+    assert not (program / "pados-start.log").exists()
+
+
+def test_a_program_that_hangs_after_its_answer_is_ended_without_a_second_answer(program: Path) -> None:
+    done = _answered_before_the_limit(program, 600)
+    assert (json.loads(done.stdout), done.returncode) == ({"status": "RUNNING"}, 42)
+    assert "PROGRAM_TIMED_OUT" in (program / "pados-start.log").read_text(encoding="utf-8")
+    assert not [process for process in psutil.process_iter(["exe"]) if (process.info["exe"] or "").startswith(str(program))]
+
+
 def test_a_child_that_goes_on_after_its_parent_is_left_alone(program: Path) -> None:
     """The server outlives the start program on purpose."""
     done = made.run(program / "pados-run.exe", "status", STAND_IN="0")

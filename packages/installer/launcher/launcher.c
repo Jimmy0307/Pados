@@ -327,28 +327,43 @@ static void end_job(HANDLE job) {
     }
 }
 
+/* One command gives one answer. The child takes the turn before it answers with --json, and at the end of "start"; this program takes it at
+ * the limit. When the child was first, its work is done and it only has to end. */
+static BOOL child_was_first(HANDLE turn) {
+    return turn && WaitForSingleObject(turn, 0) == WAIT_TIMEOUT;
+}
+
 /* The job holds exactly what the child starts. It ends nothing by itself: the server outlives this program on purpose. */
-static int wait_for(const Options *options, const PROCESS_INFORMATION *child, HANDLE job, HANDLE up) {
+static int wait_for(const Options *options, const PROCESS_INFORMATION *child, HANDLE job, HANDLE up, HANDLE turn) {
     DWORD code = 0, limit = options->cli ? INFINITE : min(options->limit, 24 * HOUR) * 1000;
-    if (WaitForSingleObject(child->hProcess, limit) == WAIT_TIMEOUT) {
+    BOOL answered = FALSE;
+    if (WaitForSingleObject(child->hProcess, limit) == WAIT_TIMEOUT
+        && (!(answered = child_was_first(turn)) || WaitForSingleObject(child->hProcess, END_SECONDS * 1000) == WAIT_TIMEOUT)) {
         wchar_t number[32];
         /* The server runs and is healthy: then only the program that hangs (a page, a question) is ended, not the server. */
         if (up && WaitForSingleObject(up, 0) == WAIT_OBJECT_0) TerminateProcess(child->hProcess, TIMED_OUT);
         else end_job(job);
         WaitForSingleObject(child->hProcess, 10000);
         StringCchPrintfW(number, 32, L"%lu", limit / 1000);
+        if (answered) {
+            write_log(options, "PROGRAM_TIMED_OUT", number);
+            return TIMED_OUT;
+        }
         return fail(options, TIMED_OUT, "PROGRAM_TIMED_OUT", SAY_TIMED_OUT, number, L"");
     }
     if (!GetExitCodeProcess(child->hProcess, &code)) return not_started(options, GetLastError());
     return code >= 0xC0000000 && code != STATUS_CONTROL_C_EXIT ? not_started(options, code) : (int)code;
 }
 
-/* pados.install.desktop sets it when the server is healthy. The name is only known to what this program starts. */
-static HANDLE make_up_event(void) {
-    wchar_t name[64];
+/* pados.install.desktop sets "up" when the server is healthy, and waits for "turn", which only one can get. The names are only known to
+ * what this program starts. */
+static HANDLE make_events(HANDLE *turn) {
+    wchar_t name[64], second[64];
     GUID id;
     if (BCryptGenRandom(NULL, (PUCHAR)&id, sizeof id, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return NULL;
     StringCchPrintfW(name, ARRAYSIZE(name), L"Local\\PADOS-up-%08lx%08lx", id.Data1, *(unsigned long *)id.Data4);
+    StringCchPrintfW(second, ARRAYSIZE(second), L"%s-answer", name);
+    *turn = CreateEventW(NULL, FALSE, TRUE, second);
     return SetEnvironmentVariableW(UP_EVENT, name) ? CreateEventW(NULL, TRUE, FALSE, name) : NULL;
 }
 
@@ -361,7 +376,7 @@ static void halt_unstarted(const Options *options) {
 static int run(const Options *options) {
     wchar_t program[MAX_PATH];
     PROCESS_INFORMATION child = {0};
-    HANDLE job = options->cli ? NULL : CreateJobObjectW(NULL, NULL), up = options->cli ? NULL : make_up_event();
+    HANDLE turn = NULL, job = options->cli ? NULL : CreateJobObjectW(NULL, NULL), up = options->cli ? NULL : make_events(&turn);
     if (!write_line(options, program)) return not_started(options, ERROR_FILENAME_EXCED_RANGE);
     SetConsoleCtrlHandler(leave_it_to_the_child, TRUE);
     if (!create(options, program, &child)) return not_started(options, GetLastError());
@@ -372,10 +387,11 @@ static int run(const Options *options) {
     }
     ResumeThread(child.hThread);
     CloseHandle(child.hThread);
-    int code = wait_for(options, &child, job, up);
+    int code = wait_for(options, &child, job, up, turn);
     CloseHandle(child.hProcess);
     if (job) CloseHandle(job);
     if (up) CloseHandle(up);
+    if (turn) CloseHandle(turn);
     if (code == NOT_STARTED && options->down) halt_unstarted(options); /* nothing else could stop it */
     return code;
 }

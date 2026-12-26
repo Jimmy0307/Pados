@@ -362,6 +362,8 @@ several threads, and a cache could hide a change. The setup and the uninstaller 
 Children never get `CREATE_DEFAULT_ERROR_MODE`, so a program that Windows cannot load ends with an error code and shows no window. (`Exec` and
 `ExecWait` of NSIS set that flag; that is why the setup uses them only for `PADOS.exe`.) The Python side has limits for its own steps; the
 start programs have one more for each command, and end exactly the processes of that command (a job object; without one nothing starts).
+At the limit either the command or the start program gives the answer, never both: an event that only one of them can take decides it
+(`pados.install.launcher_turn`). A command that took it has done its work and gets 30 seconds to end.
 A command that a person types in the terminal has none, and the setup and the uninstaller use no such command. A program or library in the
 folder that is not in the list is refused as well. The Node command line compares the runtime in PADOS_HOME with its manifest before Python starts from it, and copies
 it again when the program folder has the same version. The list finds damage. It is not a signature: who can write in the folder can also
