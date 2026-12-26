@@ -10,8 +10,10 @@ type Fetcher = typeof fetch | undefined;
 const id = (value: string) => encodeURIComponent(value);
 
 export type ModelStep = "MEASURE" | "REGISTER" | "AUTHORIZE" | "READY" | "BLOCKED";
+/** `basis` says what kind of number `mib` is; WHOLE_CARD is an old measurement with the memory of other programs in it. */
+export type ModelMemory = { mib: number; basis: "OWN_MEMORY" | "OWN_MEMORY_RANGE" | "PROCESSOR_ONLY" | "WHOLE_CARD"; at_least_mib: number | null; measure_again: boolean; command: string | null };
 export type ModelRow = ProviderModel & {
-  provider_id: string; provider_kind: string; provider_name: string; identity: string; checked_at: string | null; pictures?: Sight;
+  provider_id: string; provider_kind: string; provider_name: string; identity: string; checked_at: string | null; pictures?: Sight; memory?: ModelMemory | null;
   next: { step: ModelStep; command: string | null; code: string | null; profile_id?: string; earlier_permission?: string | null; earlier_permission_id?: string | null };
 };
 export type RuntimeStatus = { managed: boolean; state: "RUNNING" | "STARTING" | "STOPPED" | null; started_at: number | null; model: string | null };

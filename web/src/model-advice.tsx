@@ -20,6 +20,7 @@ function Considered({ item }: { item: ConsideredModel }): ReactElement {
   return <li><strong>{item.model}</strong> · {item.provider_id}: {words.join(" · ")}
     {item.success_floor !== null && <> · {t("advice.floor", { percent: Math.round(item.success_floor * 100) })}</>}
     {item.first_token_seconds !== null && <> · {t("advice.latency", { seconds: item.first_token_seconds.toFixed(1) })}</>}
+    {item.memory_basis === "WHOLE_CARD" && <> · {t("advice.wholeCard")}</>}
     {item.resource_reasons.length > 0 && <small> {item.resource_reasons.map((code) => <code key={code}>{code} </code>)}</small>}</li>;
 }
 

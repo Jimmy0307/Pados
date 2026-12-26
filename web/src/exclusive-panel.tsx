@@ -8,7 +8,8 @@ import { formatDate } from "./api";
 import { reasonKey } from "./chat-view";
 import { Command } from "./command-text";
 import type { ControlAuth } from "./control-auth";
-import { useT } from "./i18n";
+import { hasMessage, useT } from "./i18n";
+import { Devices, Place } from "./model-place";
 import { useLoad } from "./product-load";
 import { Failed, Loading, Section } from "./product-ui";
 
@@ -28,11 +29,12 @@ function Session({ status }: { status: ExclusiveStatus }): ReactElement {
   return <>
     <p><span className={`control-status control-status-${TONES[status.state] ?? "unknown"}`} role="status" data-testid="exclusive-state">{t(`exclusive.state.${status.state}`)}</span></p>
     {session && <>{session.model && <p><strong>{session.model}</strong> <small>{t("exclusive.context", { tokens: session.context_tokens ?? 0 })}</small></p>}
-      <p className="control-muted">{t("exclusive.since", { time: formatDate(session.started_at) })}</p><Paused programs={session.paused} /></>}
+      <p className="control-muted">{t("exclusive.since", { time: formatDate(session.started_at) })}</p><Paused programs={session.paused} />
+      {status.state === "RUNNING" && <Place found={session.placement ?? null} />}</>}
     {status.state === "RUNNING" && <p>{t("exclusive.running.next")}</p>}
     {(status.state === "NEEDS_RESTORE" || status.state === "UNREADABLE") && <div className="product-state product-state-blocked" role="alert"><span>{t(`exclusive.recover.${status.state}`)}</span><Command text={status.commands.restore} /></div>}
     {last && <details><summary>{t("exclusive.last", { time: last.finished_at ? formatDate(last.finished_at) : "—" })}</summary>
-      <p>{last.failure ? <>{t("exclusive.last.failed")} <code>{last.failure}</code></> : t("exclusive.last.ok")}</p><Paused programs={last.paused} /></details>}
+      <p>{last.failure ? <>{t("exclusive.last.failed")} {hasMessage(reasonKey(last.failure)) && t(reasonKey(last.failure))} <code>{last.failure}</code></> : t("exclusive.last.ok")}</p>{last.placement && <Place found={last.placement} />}<Paused programs={last.paused} /></details>}
   </>;
 }
 
@@ -57,6 +59,7 @@ function Check({ found }: { found: ExclusivePreflight }): ReactElement {
   return <div data-testid="exclusive-check">
     <p><strong>{configuration.model}</strong> <small>{configuration.runtime} · {t("exclusive.context", { tokens: configuration.context_tokens })}</small></p>
     <Fit check={check} />
+    {check.devices && <Devices found={check.devices} />}
     <h3>{t("exclusive.willPause")}</h3>
     {check.will_pause.length ? <ul className="chat-list" data-testid="exclusive-pause">{check.will_pause.map((item, index) => <li key={`${item.name}${index}`}>{item.name} · {gib(item.rss_mib)}</li>)}</ul>
       : <p className="control-muted">{t("exclusive.willPause.none")}</p>}

@@ -10,6 +10,7 @@ import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth
 import { hasMessage, useT } from "./i18n";
 import { ExclusivePanel } from "./exclusive-panel";
 import { ModelDownloads } from "./model-downloads";
+import { MeasuredMemory } from "./model-place";
 import { MeasurePanel, OtherAuthorizations, Revoke, StepActions, useMeasure, type MeasureDesk } from "./model-measure";
 import { PictureFeatures } from "./picture-features";
 import { useLoad } from "./product-load";
@@ -67,6 +68,7 @@ export function ModelCard({ row, registrations, desk }: { row: ModelRow; registr
     <div className="control-row"><h2>{row.model}</h2><span className="control-muted">{row.provider_name} · {row.provider_kind}</span></div>
     <p><span className={`control-status control-status-${governanceTone(row.governance)}`}>{t(governanceKey(row.governance))}</span> <code>{shortDigest(row.digest)}</code></p>
     {row.pictures && <p className="control-muted" data-testid="model-sight">{t(row.pictures.supported === null ? "picture.sight.unknown" : row.pictures.supported ? "picture.sight.yes" : "picture.sight.no")}{row.pictures.basis === "CHECK" && ` ${t("picture.sight.checked")}`}</p>}
+    {row.memory && <MeasuredMemory memory={row.memory} />}
     {row.identity === "OWNER_DECLARED" && <p className="provider-rule control-muted" data-testid="declared-identity">{t("models.identity.OWNER_DECLARED")}</p>}
     <div className="model-next" data-step={row.next.step}><strong>{t("models.next")}</strong><p>{t(`models.next.${row.next.step}`)}</p>
       {row.next.code && <p className="control-muted">{t(reasonKey(row.next.code))} <code>{row.next.code}</code></p>}

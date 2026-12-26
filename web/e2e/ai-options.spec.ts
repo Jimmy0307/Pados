@@ -43,6 +43,19 @@ async function visit(page: Page, name: string): Promise<void> {
 const paths = (writes: Request[]) => writes.map((item) => `${item.method()} ${new URL(item.url()).pathname}`);
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
+test("a running model on the processor is said with its reason and with what to do", async ({ page }) => {
+  await openCenter(page, [], {
+    "GET /control/models": { models: [], runtimes: {}, authorizations: { status: "OK", registrations: [] } }, "GET /control/workers": { workers: [], development_programs: [] },
+    "GET /control/exclusive-inference": { state: "RUNNING", commands: { plan: "pados exclusive plan", status: "pados exclusive status", restore: "pados exclusive restore" }, last_receipt: null,
+      session: { started_at: "2026-12-26T01:00:00Z", model: "small.gguf", endpoint: "http://127.0.0.1:18080", context_tokens: 8192, paused: [],
+        placement: { place: "PROCESSOR_ONLY", reason: "SERVER_HAS_NO_DEVICE", layers_on_card: null, layers: null, card_mib: 0, host_mib: 857 } } } });
+  await visit(page, "模型管理");
+  const place = page.getByTestId("exclusive").getByTestId("model-place");
+  await expect(place).toContainText("只在處理器上執行");
+  await expect(place).toContainText("CUDA");
+  await expect(place).toContainText("857 MiB");
+});
+
 test("exclusive mode shows the check and the exact command, and has no start button", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const writes: Request[] = [];
@@ -53,7 +66,7 @@ test("exclusive mode shows the check and the exact command, and has no start but
       session: { started_at: "2026-12-24T01:00:00Z", model: "large.gguf", endpoint: "http://127.0.0.1:18080", context_tokens: 8192, paused: [{ name: "player.exe", outcome: "SUSPENDED" }] }, last_receipt: null },
     "GET /control/exclusive-inference/preflight": { config_file: "~/config.json", code: null,
       configuration: { model: "large.gguf", runtime: "llama-server.exe", context_tokens: 8192, allowlisted_programs: 2, unload_ollama: true, min_available_ram_mib: 6144, min_free_vram_mib: 0, ram_margin_mib: 4096, accept_paging: false },
-      check: { plan_id: "0123456789abcdef", ready: true, refusals: [], resources, memory: { parts: 1, model_mib: 20480, gpu_share_mib: 11264, ram_needed_mib: 13312, ram_available_mib: 40960, fits: true },
+      check: { plan_id: "0123456789abcdef", ready: true, refusals: [], resources, memory: { parts: 1, model_mib: 20480, gpu_share_mib: 11264, ram_needed_mib: 13312, ram_available_mib: 40960, fits: true }, devices: { names: null, part: null },
         will_pause: [{ name: "player.exe", rss_mib: 700 }], ai_runtimes: [], other_programs: { processes: 4, rss_mib: 2048 }, command: "pados exclusive run --approve 0123456789abcdef" } } });
   await visit(page, "模型管理");
   const panel = page.getByTestId("exclusive");
@@ -62,6 +75,7 @@ test("exclusive mode shows the check and the exact command, and has no start but
   await expect(panel.getByTestId("exclusive-why")).toContainText("無法啟動");
   await panel.getByRole("button", { name: "立即檢查這台電腦" }).click();
   await expect(panel.getByTestId("exclusive-fit")).toHaveText("模型放得下");
+  await expect(panel.getByTestId("server-devices")).toContainText("pados exclusive plan");
   await expect(panel.getByTestId("exclusive-pause")).toContainText("player.exe");
   await expect(panel.getByTestId("exclusive-check")).toContainText("pados exclusive run --approve 0123456789abcdef");
   await expect(panel).toContainText("13.0 GiB");
