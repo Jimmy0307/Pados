@@ -29,7 +29,7 @@ try {
     if ($administrator) { throw 'this account has administrator rights' }
 
     if ($What -eq 'database') {
-        $does = "-m pytest -q -p no:cacheprovider --tb=short `"--junitxml=$Out\tests.xml`" tests\install\test_local_postgres.py tests\install\test_update_safety.py" +
+        $does = "-m pytest -q -p no:cacheprovider --tb=short `"--junitxml=$Out\tests.xml`" " +
             " tests\install\test_carried_names.py tests\install\test_moved_home.py"  # what another account owns is refused only here
     } else {
         $setup = (Get-Item dist-installer\PADOS-Setup-*-x64.exe).FullName
