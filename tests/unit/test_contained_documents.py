@@ -314,3 +314,16 @@ def test_a_test_that_would_use_the_real_folder_of_the_person_fails(monkeypatch: 
     monkeypatch.delenv("PADOS_HOME")
     with pytest.raises(pytest.fail.Exception, match="real PADOS folder"):
         resolve_home()
+
+
+@pytest.mark.parametrize(("folder", "about"), [("pados-9.9.dist-info", "METADATA"), ("pados.egg-info", "PKG-INFO")])
+def test_the_copy_knows_whose_packs_it_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str, about: str) -> None:
+    """A source tree on PYTHONPATH states its name in another file. Without a name the worker refused every table and drawing."""
+    place = tmp_path / folder
+    place.mkdir()
+    (place / about).write_text("Metadata-Version: 2.1\nName: pados\nVersion: 9.9\n", encoding="utf-8")
+    (place / "entry_points.txt").write_text("[pados.knowledge_tools]\npados = x:Y\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    texts = contained_program._metadata()
+    assert "Name: pados" in texts["Lib/site-packages/pados-9.9.dist-info/METADATA"]
+    assert "x:Y" in texts["Lib/site-packages/pados-9.9.dist-info/entry_points.txt"]

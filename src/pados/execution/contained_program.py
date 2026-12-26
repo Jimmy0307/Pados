@@ -100,7 +100,8 @@ def _metadata() -> dict[str, str]:
     """PADOS's own entry points, which name the packs a worker loads."""
     own = importlib.metadata.distribution("pados")
     place = f"Lib/site-packages/pados-{own.version}.dist-info"
-    return {f"{place}/{name}": own.read_text(name) or "" for name in ("METADATA", "entry_points.txt")}
+    about = own.read_text("METADATA") or own.read_text("PKG-INFO") or ""  # the second name: a source tree on PYTHONPATH
+    return {f"{place}/METADATA": about, f"{place}/entry_points.txt": own.read_text("entry_points.txt") or ""}
 
 
 def _facts(sources: Sources, texts: dict[str, str]) -> str:
