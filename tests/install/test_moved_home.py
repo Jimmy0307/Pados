@@ -17,7 +17,7 @@ from pados.install.desktop import DesktopError, Program
 from pados.install.envfile import read_config
 from pados.install.home import config_file, ensure_layout
 from pados.install.local_postgres import PostgresError
-from tests.elevated import elevated
+from tests.install.exact_rights import _only
 from tests.install.memory_keys import use_memory
 
 
@@ -191,13 +191,8 @@ def test_data_of_another_account_is_named_and_not_touched(tmp_path: Path, rename
     home = _known(_used(_program(tmp_path / "PADOS") / moved_home.FOLDER))
     closed = home / "data" / "postgres"
     closed.mkdir(parents=True, exist_ok=True)
-    _icacls(closed, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F")
+    _only(closed, "*S-1-5-18:(OI)(CI)F")
     try:
-        if elevated():  # an administrator can look into it, so it is not closed; its list is still not touched
-            as_it_was = private_folders.access_list(closed)
-            data_place.make_ready(home)
-            assert private_folders.access_list(closed) == as_it_was
-            return
         with pytest.raises(PostgresError, match="DATA_OF_ANOTHER_ACCOUNT"):
             postgres_cli.run("start", home)
         assert fs_security.windows_problem(closed) is None, "its list is as it was"
