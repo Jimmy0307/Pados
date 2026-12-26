@@ -39,7 +39,9 @@ pados model revoke <model_ref>
 - A measurement holds for one model file, one runtime version and one device. After a runtime update, measure again.
 - **Measuring from the page:** one at a time, and only while no other model work uses or waits for the GPU and no exclusive
   session runs; otherwise it is refused, not queued. Meanwhile other calls to a local model wait and may give up. **Cancel**
-  takes effect after the present answer. The measurement ends with the server; the page then says so and nothing of it is used.
+  takes effect after the present answer. The model is unloaded and loaded several times: do not use it with another program.
+  A short first look, and every later unloading, notices such use and ends the measurement at once
+  (`MODEL_USED_DURING_MEASUREMENT`). Use between two unloadings is not noticed. The measurement ends with the server; the page then says so and nothing of it is used.
   The page takes the model folder from the settings or from the running Ollama itself, and only the one whose manifest has the
   digest that Ollama reports; you cannot type one there. It takes no network folder from Ollama. For another folder, or to
   record a licence, use the command.

@@ -15,6 +15,7 @@ from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import ProviderKeyResolver
 from pados.identity.person import confirmed
 from pados.local_intelligence.benchmark import BenchmarkRefused
+from pados.local_intelligence.memory_phase import USED
 from pados.local_intelligence.measurement import UNKNOWN_LICENSE, MeasurementTarget, directory_name, measure
 from pados.local_intelligence.profile_builder import EvidenceRefused
 from pados.local_intelligence.runtimes import RuntimeEndpoint
@@ -31,11 +32,16 @@ _MEMORY_REFUSED = {
         "Other programs used the graphics card at the same time, so its memory cannot be told apart from that of this model. "
         "Nothing was stored as a result. Close programs that use the card, then measure again.",
         "其他程式同時使用顯示卡，無法分辨哪些記憶體屬於這個模型，因此沒有儲存結果。請關閉使用顯示卡的程式後再量測。"),
+    USED: (
+        "Another program used the model, or the runtime did not release it. The measurement ended at once and stored no result. "
+        "Do not use the model until a measurement has ended, then measure again.",
+        "有其他程式使用了這個模型，或執行環境沒有釋放它，因此量測立即結束，沒有儲存結果。量測結束前請勿使用這個模型，然後再量測。"),
     "GPU_MEMORY_NOT_ATTRIBUTABLE": (
         "This server does not say how much memory its model has, and the driver does not say it for single programs. Nothing "
-        "was stored. Start the model with 'pados exclusive run', which sees it, or use Ollama.",
+        "was stored. Start the model with 'pados exclusive run', which sees it, and measure in a second terminal while it runs. Or "
+        "use Ollama.",
         "這個伺服器沒有回報模型使用多少記憶體，驅動程式也不提供個別程式的數字，因此沒有儲存任何內容。"
-        "請用「pados exclusive run」啟動模型（可以取得數字），或改用 Ollama。"),
+        "請用「pados exclusive run」啟動模型（可以取得數字），並在它執行時於另一個終端機量測；也可以改用 Ollama。"),
     "GPU_MEMORY_NOT_MEASURED": (
         "The runtime says that the model is on the graphics card, but the use of the card could not be read (nvidia-smi). "
         "Nothing was stored as a result.",

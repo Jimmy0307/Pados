@@ -238,7 +238,7 @@ def _benchmark(target: MeasurementTarget, identity: Identity, out: Path, log: Ca
             "observed_manifest_digest": identity.digest, "local_manifest_sha256": manifest,
             "pinned_layers": [digest for digest, _ in identity.layers]})
     names = ("ollama",) if target.endpoint.runtime_type == "ollama" else ("llama-server",)
-    BenchmarkRunner(client=_client(target, identity), model=target.model, record=record, log=log,
+    BenchmarkRunner(client=_client(target, identity), model=target.model, record=record, log=log, needs_memory=True,
                     own_memory=None if memory is None else lambda _: memory,
                     sampler_factory=lambda: ResourceSampler(process_names=names)).run_all()
     _write(out / "BENCHMARK_SUMMARY.json", summarize(load(raw)))

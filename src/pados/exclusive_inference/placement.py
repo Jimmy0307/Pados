@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from pados.connectivity.storage import atomic_write_json, read_json
-from pados.local_intelligence.memory_phase import CARD, PROCESSOR, SESSION, ModelMemory
+from pados.exclusive_inference.server_program import ask_program
+from pados.local_intelligence.memory_phase import CARD, PROCESSOR, SESSION, STEADY_MIB, ModelMemory
 
 ON_CARD, PARTLY, PROCESSOR_ONLY, UNKNOWN = "ON_CARD", "PARTLY", "PROCESSOR_ONLY", "UNKNOWN"
 # Why it is there.
@@ -26,10 +27,14 @@ AS_REPORTED, NO_DEVICE, NOT_WANTED, NOT_USED, NOT_ALL_FITS, NOT_SAID = (
     "SERVER_DID_NOT_SAY")
 DRIVER_MIB = 1024
 DEVICES_FILE = "devices.json"
-_ASK_SECONDS, _ANSWER_BYTES, _MIB = 30, 64 * 1024, 2**20
+_ASK_SECONDS = 30
 _DEVICE = re.compile(r"^\s+([A-Za-z]+\d*): (.{1,120}) \((\d+) MiB, (\d+) MiB free\)\s*$")
-_LAYERS = re.compile(r"offloaded (\d{1,5})/(\d{1,5}) layers to GPU")
-_BUFFER = re.compile(r"\s([A-Za-z][\w.-]{0,40}) (model|KV|RS|compute|output) buffer size\s*=\s*(\d{1,8}(?:\.\d+)?) MiB")
+# A whole line of the server: perhaps the time and the level, then the part of the program that speaks. The name of the
+# model, which is anybody's text, is printed in lines of other parts.
+_HEAD = r"^(?:[\d.]{1,20} )?(?:[A-Z] )?"
+_LAYERS = re.compile(_HEAD + r"(?:llm_)?load_tensors:\s+offloaded (\d{1,5})/(\d{1,5}) layers to GPU\s*$")
+_BUFFER = re.compile(_HEAD + r"\w{1,40}:\s+([A-Za-z][\w.-]{0,40})\s+(model|KV|RS|compute|output) buffer size\s*=\s*"
+                     r"(\d{1,8}(?:\.\d+)?) MiB\s*$")
 _CUDA = re.compile(r"^cuda_v(\d{1,3})$")
 _LIBRARY = "ggml-cuda.dll" if os.name == "nt" else "libggml-cuda.so"
 _SEARCH = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
@@ -52,12 +57,10 @@ Run = Callable[..., "subprocess.CompletedProcess[bytes]"]
 
 def _ask(executable: Path, env: Mapping[str, str], run: Run) -> tuple[str, ...] | None:
     try:
-        done = run([str(executable), "--list-devices"], env=dict(env), cwd=str(executable.parent), timeout=_ASK_SECONDS,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        done = run([str(executable), "--list-devices"], env=dict(env), timeout=_ASK_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return None
-    text = (done.stdout or b"")[:_ANSWER_BYTES].decode("utf-8", "replace")
+    text = (done.stdout or b"").decode("utf-8", "replace")
     head, found, listed = text.partition("Available devices:")
     if done.returncode != 0 or not found:
         return None
@@ -75,7 +78,7 @@ def _own_parts(folder: Path) -> list[Path]:
     return [item for _, item in sorted(found, key=lambda pair: -pair[0])]
 
 
-def ask_devices(executable: Path, env: Mapping[str, str], run: Run = subprocess.run) -> Devices:
+def ask_devices(executable: Path, env: Mapping[str, str], run: Run = ask_program) -> Devices:
     names = _ask(executable, env, run)
     if names != ():
         return Devices(names)
@@ -116,13 +119,11 @@ def remembered(directory: Path, executable: Path) -> Devices:
     return Devices(None)
 
 
-def log_detail(executable: Path, env: Mapping[str, str], run: Run = subprocess.run) -> dict[str, str]:
+def log_detail(executable: Path, env: Mapping[str, str], run: Run = ask_program) -> dict[str, str]:
     """Newer servers say where the layers went only at log level 4. In older ones that level writes down the questions
     of people, so it is asked for only where the program's own help calls level 4 "trace" and level 5 "debug"."""
     try:
-        done = run([str(executable), "--help"], env=dict(env), cwd=str(executable.parent), timeout=_ASK_SECONDS,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        done = run([str(executable), "--help"], env=dict(env), timeout=_ASK_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return {}
     text = (done.stdout or b"").decode("utf-8", "replace")
@@ -165,9 +166,12 @@ def own_memory(found: Placement | None, context: int) -> ModelMemory:
     if found.card_growth_mib is None:
         return ModelMemory(context, refusal="GPU_MEMORY_NOT_MEASURED")
     own = found.card_mib + found.projector_mib
-    # The driver itself needs some memory per program. More than that, or less than the server says, is somebody else.
+    # The driver itself needs some memory per program. More than that is somebody else, and the upper end is used.
     extra = found.card_growth_mib - own
-    moved = -extra if extra < 0 else extra if extra > DRIVER_MIB else 0
+    if extra < -STEADY_MIB:  # others gave memory back during the load, so the growth is not of this model
+        return ModelMemory(context, CARD, spread_mib=-extra, reported_mib=total, reported_card_mib=own,
+                           refusal="GPU_MEMORY_BASE_MOVED")
+    moved = extra if extra > DRIVER_MIB else 0
     return ModelMemory(context, CARD, SESSION, max(own, found.card_growth_mib), moved, total, own, partly=found.place == PARTLY)
 
 
@@ -193,13 +197,15 @@ class LoadLog:
         weights, outside = card.get("model", 0.0), host.get("model", 0.0)
         on_card, layers = self._layers or (None, None)
         seen = Placement(UNKNOWN, NOT_SAID, on_card, layers, round(sum(card.values())), round(sum(host.values())))
+        if devices.names == ():  # it was asked and has none, so a line that names a card is not true
+            return Placement(PROCESSOR_ONLY, NO_DEVICE if wanted else NOT_WANTED, None, None, 0 if host else None,
+                             seen.host_mib if host else None)
         if not weights and not outside:
-            if devices.names == ():
-                return Placement(PROCESSOR_ONLY, NO_DEVICE if wanted else NOT_WANTED)
             return Placement(UNKNOWN, NOT_SAID)
         if not weights:
-            return replace(seen, place=PROCESSOR_ONLY,
-                           reason=NOT_WANTED if not wanted else NO_DEVICE if devices.names == () else NOT_USED)
+            return replace(seen, place=PROCESSOR_ONLY, reason=NOT_USED if wanted else NOT_WANTED)
+        if self._layers is None and outside:
+            return seen  # how many layers the part outside the card is, nobody said
         # The table of words stays in the main memory even when every layer is on the card, so a small share there is normal.
         whole = (self._layers is None or self._layers[0] == self._layers[1]) and not moe_on_host and weights >= outside
         return replace(seen, place=ON_CARD if whole else PARTLY, reason=AS_REPORTED if whole else NOT_ALL_FITS)

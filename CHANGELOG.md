@@ -18,6 +18,9 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   card. It stays valid. The Models page and `pados model list` mark it and give the command.
 - **Changed:** a llama.cpp or vLLM server on Windows that PADOS did not start in Exclusive Inference Mode can no longer be measured, because nothing says
   how much memory its model has (`GPU_MEMORY_NOT_ATTRIBUTABLE`).
+- **Changed:** a measurement takes a short first look and ends at once, not after minutes, when another program uses the model
+  (`MODEL_USED_DURING_MEASUREMENT`) or the memory of the card moves too much.
+- **Changed:** `pados exclusive plan` starts nothing. `--ask-server` starts the configured server program for a moment and asks for its devices.
 - **Fixed:** the model suggestion could say "not loaded" for up to 15 seconds after a model was loaded.
 
 ### Pages without text

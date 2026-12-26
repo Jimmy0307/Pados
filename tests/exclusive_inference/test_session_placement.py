@@ -2,13 +2,15 @@
 """A session that was planned for the card and runs on the processor says so, or does not start."""
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
-from pados.exclusive_inference import inventory, model_files, placement, session, view
+from pados.exclusive_inference import cli, inventory, model_files, placement, session, view
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError
 from pados.exclusive_inference.control import StateStore
 from pados.exclusive_inference.placement import Devices
@@ -110,6 +112,21 @@ def test_the_server_finds_the_cache_of_the_driver_and_gets_no_secret(monkeypatch
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic")
     given = session.server_environment()
     assert given["APPDATA"] == "somewhere" and not {"PADOS_CONTROL_TOKEN", "OPENAI_API_KEY"} & set(given)
+
+
+def test_a_plan_does_not_start_the_program_that_somebody_configured(
+        config: ExclusiveConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A plan is there to look at a configuration before anything of it runs."""
+    asked: list[Path] = []
+    monkeypatch.setattr(placement, "ask_devices", lambda program, _: asked.append(program) or Devices(("CUDA0: card",)))
+    monkeypatch.setattr(cli, "_store", lambda: StateStore(tmp_path / "state"))
+    monkeypatch.setattr(cli, "_config", lambda _: config)
+    monkeypatch.setattr(cli, "session_obstacle", lambda _: None)
+    shown = CliRunner().invoke(cli.exclusive_app, ["plan"])
+    assert shown.exit_code == 0 and not asked and json.loads(shown.stdout)["devices"]["names"] is None
+    assert "--ask-server" in shown.stderr
+    shown = CliRunner().invoke(cli.exclusive_app, ["plan", "--ask-server"])
+    assert len(asked) == 1 and json.loads(shown.stdout)["devices"]["names"] == ["CUDA0: card"]
 
 
 def test_the_page_never_starts_the_program(config: ExclusiveConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

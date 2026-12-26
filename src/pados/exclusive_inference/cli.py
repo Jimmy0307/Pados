@@ -17,7 +17,7 @@ from pados.exclusive_inference.evaluate import evaluate, llama_server_call, olla
 from pados.exclusive_inference.live import LARGE, SMALL, config_file, evaluation_file, session_store
 from pados.exclusive_inference.model_files import manifest_digest, model_parts
 from pados.exclusive_inference.placement import NO_DEVICE, PROCESSOR_ONLY, Placement
-from pados.exclusive_inference.placement_text import MEANING_OF_REFUSAL, explain, status_word
+from pados.exclusive_inference.placement_text import MEANING_OF_REFUSAL, NOT_ASKED, explain, status_word
 from pados.exclusive_inference.session import NEEDS_THE_CARD, ExclusiveSession, ask_server, measure, plan, recover
 from pados.runtime_plane.book_repair import MEANINGS
 from pados.runtime_plane.capacity import session_claim, session_obstacle
@@ -57,15 +57,25 @@ def _refuse(exc: ExclusiveError) -> typer.Exit:
 
 
 @exclusive_app.command("plan")
-def exclusive_plan(config: ConfigOption = None) -> None:
-    """Show what would be paused, whether the model can start and which devices the server sees. Pauses and loads nothing."""
+def exclusive_plan(
+    config: ConfigOption = None,
+    ask: Annotated[bool, typer.Option("--ask-server", help="Also START the configured server program for a moment, without a "
+                                      "model, and ask which graphics cards it sees.")] = False,
+) -> None:
+    """Show what would be paused and whether the model can start. Pauses, loads and starts nothing.
+
+    With --ask-server it starts the program that the configuration names. Look at the configuration first."""
     try:
         chosen, store = _config(config), _store()
-        ask_server(chosen, store)  # starts the server program for a moment, without a model
+        if ask:
+            ask_server(chosen, store)
         found = plan(chosen, store, obstacle=session_obstacle(get_settings()))
         _show(found.as_dict())
         if chosen.runtime.gpu_layers != 0 and found.devices.names == ():
             _say(Placement(PROCESSOR_ONLY, NO_DEVICE))
+        elif chosen.runtime.gpu_layers != 0 and found.devices.names is None:
+            for line in NOT_ASKED:
+                typer.echo(line, err=True)
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 

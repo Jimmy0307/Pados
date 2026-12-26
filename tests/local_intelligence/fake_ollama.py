@@ -62,6 +62,7 @@ class FakeOllama:
         self.present = present
         self.version = version
         self.loaded = False
+        self.used_by_others = False  # another program asks the model all the time: it does not leave the memory
         self.size_vram = 6_400_000_000  # of the 6.4 GB the model has
         self.reasoning_tokens = reasoning_tokens
         self.thinking_despite_disabled = thinking_despite_disabled
@@ -146,7 +147,7 @@ class FakeOllama:
                     self._json({"models": models})
                 elif self.path == "/api/ps":
                     self._json({"models": [{"name": "qwen3:8b", "size": 6_400_000_000, "size_vram": fake.size_vram,
-                                            "digest": fake.digest_hex, "context_length": 8192}] if fake.loaded else []})
+                                            "digest": fake.digest_hex, "context_length": 8192}] if fake.loaded or fake.used_by_others else []})
                 else:
                     self._json({"error": "not found"}, 404)
 

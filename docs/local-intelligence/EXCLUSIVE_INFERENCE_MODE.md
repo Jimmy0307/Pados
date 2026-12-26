@@ -7,7 +7,7 @@ the model's output stays model output.
 ## Use
 
 ```powershell
-pados exclusive plan --config exclusive.json                 # read only: resources, competitors, what would be paused
+pados exclusive plan --config exclusive.json                 # read only, starts nothing: resources, competitors, what would be paused
 pados exclusive run --config exclusive.json --approve <plan_id>   # until Ctrl+C
 pados exclusive status
 pados exclusive restore                                       # after a crash or a closed terminal
@@ -50,12 +50,17 @@ again; the machine can then become very slow for everybody.
 A server program can run a model on the processor although the computer has a graphics card, for example because it does not find
 its CUDA files. The mode therefore asks and reads, and does not conclude anything from the card in the computer:
 
-1. **Before the start** `plan` and `run` ask the server program for its devices (`--list-devices`, without a model). `plan` shows the
-   answer under `devices`. The web page never starts the program; it shows the last answer for exactly this file, or that nobody asked.
+1. **Before the start** `run` asks the server program for its devices (`--list-devices`, without a model). `plan` starts nothing: it is
+   there to look at a configuration, and this program is part of it. It shows the last answer for exactly this file, or that nobody asked;
+   `plan --ask-server` starts the program for a moment and asks. The web page never starts it.
+   The question has a limit of 30 seconds, for the program and all that it started.
 2. A server that sees no device, and has folders `cuda_v<number>` with a CUDA part **directly in its own folder**, is asked again with
    that part, the newest first. This is the layout of Ollama, whose own service does the same. A part is used only when the program then
    lists a device. No other folder is searched, and a link that leads elsewhere is ignored.
-3. **After the load** the place is read from what the server itself wrote about its layers and memory.
+3. **After the load** the place is read from what the server itself wrote about its layers and memory. Newer servers write that only at log
+   level 4 ("trace"), so PADOS asks for this level where the help of the program names it so. On 2026-12-26 a marker word was sent
+   to the `llama-server` of Ollama (build aa16847d7) in plain, streamed, JSON, tool and refused requests: neither the questions nor
+   the answers were in its output at level 4 or in the files of the session. Level 5 ("debug") does write them; PADOS never asks for it.
 
 The command, the page, the record of the running session and the receipt name the place:
 

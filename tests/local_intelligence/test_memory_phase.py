@@ -22,6 +22,7 @@ from pados.local_intelligence.memory_phase import (
     PROCESSOR,
     MemoryPhase,
     ModelMemory,
+    ModelUsed,
     base_context,
     derived,
     of_a_process,
@@ -114,6 +115,19 @@ def test_a_card_that_moves_is_tried_again_and_the_quietest_cycle_counts() -> Non
     card = Card([900, 900, 900, 1200, 1200, 1200, 1200])  # another program takes 300 MiB during the first cycle
     found = card.run()
     assert (found.card_mib, found.spread_mib, card.loads) == (4000, 0, 2)
+
+
+def test_a_model_that_comes_back_by_itself_is_used_by_somebody_else() -> None:
+    card = Card([900])
+    readings = iter([False, False, True])
+
+    def use() -> int:
+        card.loaded = next(readings, True)  # another program asks the model a question between two readings
+        return 900 + next(moving)
+
+    moving = iter([0, 200, 400, 600, 800])
+    with pytest.raises(ModelUsed):
+        MemoryPhase(card, "m", load=card.load, card=use, sleep=lambda _: None).run(8192)
 
 
 def test_the_record_survives_the_evidence_file_and_the_window_is_the_largest_whole_one() -> None:

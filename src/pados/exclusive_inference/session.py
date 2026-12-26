@@ -91,7 +91,8 @@ def server_environment() -> dict[str, str]:
 
 
 def ask_server(config: ExclusiveConfig, store: control.StateStore) -> placement.Devices:
-    """Start the configured server program once with ``--list-devices``. For a person at the terminal, never for a page."""
+    """Start the configured server program once with ``--list-devices``: at a start, or when a person asks for it at the
+    terminal. Never for a page and never just to show a plan."""
     executable = Path(config.runtime.executable)
     if config.runtime.gpu_layers == 0 or not executable.is_file():
         return placement.Devices(None)

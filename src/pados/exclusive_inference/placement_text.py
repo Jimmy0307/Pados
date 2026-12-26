@@ -17,9 +17,15 @@ READY, READY_ON_PROCESSOR = "READY", "READY_ON_PROCESSOR"
 MEANING_OF_REFUSAL = (
     "The model was planned for the graphics card, but the server program does not use the card, and without it the model does "
     "not fit into the free main memory. Everything was put back. Use a llama-server that can use your card, for example one "
-    "with its CUDA files, or choose a smaller model. 'pados exclusive plan' shows which devices the server sees.",
+    "with its CUDA files, or choose a smaller model. 'pados exclusive plan --ask-server' shows which devices the server sees.",
     "這個模型原定使用顯示卡，但伺服器程式沒有使用顯示卡，而沒有顯示卡時可用的主記憶體放不下這個模型。所有變更都已還原。"
-    "請改用支援您顯示卡的 llama-server（例如附有 CUDA 檔案的版本），或選擇較小的模型。「pados exclusive plan」會顯示伺服器看得到的裝置。")
+    "請改用支援您顯示卡的 llama-server（例如附有 CUDA 檔案的版本），或選擇較小的模型。「pados exclusive plan --ask-server」會顯示伺服器看得到的裝置。")
+NOT_ASKED = (
+    "Whether the server program can use the graphics card is not known: nobody asked it, so the part on the GPU is an "
+    "assumption. If you trust the program in your configuration, 'pados exclusive plan --ask-server' starts it for a moment and "
+    "asks. 'pados exclusive run' asks in any case.",
+    "還不知道伺服器程式能否使用顯示卡：尚未詢問，因此 GPU 可容納的部分只是假設。若您信任設定中的程式，可執行"
+    "「pados exclusive plan --ask-server」，它會短暫啟動該程式並詢問。「pados exclusive run」一定會詢問。")
 _PLACES = {ON_CARD: ("The model runs on the graphics card.", "模型在顯示卡上執行。"),
            PARTLY: ("The model runs partly on the graphics card and partly on the processor.", "模型一部分在顯示卡上執行，一部分在處理器上執行。"),
            PROCESSOR_ONLY: ("The model runs on the processor only, not on the graphics card.", "模型只在處理器上執行，沒有使用顯示卡。")}

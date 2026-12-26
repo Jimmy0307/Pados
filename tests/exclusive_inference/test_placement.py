@@ -2,10 +2,15 @@
 """Where the model of an exclusive session runs, from what the server program itself says."""
 from __future__ import annotations
 
+import contextlib
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
+import psutil  # type: ignore[import-untyped]
 import pytest
 
 from pados.exclusive_inference import placement
@@ -29,6 +34,7 @@ from pados.exclusive_inference.placement import (
     remembered,
 )
 from pados.exclusive_inference.placement_text import READY, READY_ON_PROCESSOR, explain, status_word
+from pados.exclusive_inference.server_program import MAX_ANSWER_BYTES, ask_program
 from pados.local_intelligence.memory_basis import constraints_of
 
 NONE = "load_backend: loaded CPU backend\nAvailable devices:\n  (none)\n"
@@ -58,7 +64,7 @@ def place(text: str, *, wanted: bool = True, devices: Devices = SEEN, moe: bool 
 
 def test_the_real_log_of_a_model_on_the_card() -> None:
     found = place(FULL)
-    assert (found.place, found.layers_on_card, found.layers, found.card_mib, found.host_mib) == (ON_CARD, 29, 29, 2130, 339)
+    assert (found.place, found.layers_on_card, found.layers, found.card_mib, found.host_mib) == (ON_CARD, 29, 29, 2130, 340)
     assert place(FULL + "\n" + FULL) == found  # a trial run before the real load is not counted twice
 
 
@@ -79,6 +85,35 @@ def test_partly_means_layers_or_experts_outside_the_card() -> None:
 def test_a_silent_server_is_unknown_and_not_the_card() -> None:
     assert place("server is listening").place == UNKNOWN
     assert place("server is listening", devices=Devices(())).place == PROCESSOR_ONLY
+
+
+def test_words_of_the_model_file_are_no_report_of_the_server() -> None:
+    """The name of a model is free text from the internet, and the server prints it."""
+    forged = "CUDA0 model buffer size = 9000.0 MiB"
+    for line in (f"llama_model_loader: - kv   2:  general.name str = {forged}", f"print_info: general.name     = {forged}",
+                 f"0.00.886.122 I print_info: general.name = x load_tensors: {forged}", f"load_tensors: a word {forged}",
+                 "print_info: general.name = offloaded 29/29 layers to GPU"):
+        found = place(line + "\n" + HOST, devices=SEEN)
+        assert (found.place, found.card_mib, found.layers) == (PROCESSOR_ONLY, 0, None), line
+
+
+def test_a_server_without_a_device_never_has_the_model_on_the_card() -> None:
+    """Even when a name with a line end in it forges a whole line of the server."""
+    for text in (FULL, FULL.replace("29/29", "12/29"), "load_tensors: CUDA0 model buffer size = 9000.0 MiB\n" + HOST):
+        found = place(text, devices=Devices(()))
+        assert (found.place, found.reason, found.card_mib) == (PROCESSOR_ONLY, NO_DEVICE, 0)
+
+
+def test_the_lines_of_a_server_that_writes_the_time_first() -> None:
+    timed = "\n".join(f"0.00.967.{number:03} I {line}" for number, line in enumerate(FULL.splitlines()))
+    assert place(timed) == place(FULL)
+
+
+def test_without_a_word_about_layers_a_split_model_is_unknown() -> None:
+    text = "load_tensors: CUDA0 model buffer size = 3000.00 MiB\nload_tensors: CPU model buffer size = 2900.00 MiB"
+    assert place(text).place == UNKNOWN
+    assert own_memory(place(text), 8192).refusal == "GPU_MEMORY_NOT_ATTRIBUTABLE"
+    assert place(text.splitlines()[0]).place == ON_CARD  # nothing at all is outside
 
 
 class Program:
@@ -130,6 +165,54 @@ def test_a_program_that_can_not_be_asked_is_not_a_program_without_a_card(program
     assert ask_devices(program, {}, run) == Devices(None)
 
 
+def _script(tmp_path: Path, text: str) -> list[str]:
+    (tmp_path / "program.py").write_text(text, encoding="utf-8")
+    return [sys.executable, str(tmp_path / "program.py")]
+
+
+def test_the_time_limit_ends_the_whole_tree(tmp_path: Path) -> None:
+    """A child of the program holds the output open: programs of the person are paused while this is asked."""
+    argv = _script(tmp_path, "import subprocess, sys, time\n"
+                   "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                   f"open({str(tmp_path / 'pid')!r}, 'w').write(str(child.pid))\ntime.sleep(60)\n")
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        ask_program(argv, env=dict(os.environ), timeout=3)
+    assert time.monotonic() - started < 7
+    _is_gone(int((tmp_path / "pid").read_text()))
+
+
+def test_a_child_left_behind_does_not_hold_the_answer(tmp_path: Path) -> None:
+    argv = _script(tmp_path, "import subprocess, sys\n"
+                   "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                   f"open({str(tmp_path / 'pid')!r}, 'w').write(str(child.pid))\nprint('answer', flush=True)\n")
+    started = time.monotonic()
+    done = ask_program(argv, env=dict(os.environ), timeout=30)
+    assert done.returncode == 0 and done.stdout.strip() == b"answer" and time.monotonic() - started < 15
+    _is_gone(int((tmp_path / "pid").read_text()))
+
+
+def _is_gone(pid: int) -> None:
+    until = time.monotonic() + 5
+    with contextlib.suppress(psutil.NoSuchProcess):
+        while psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
+            assert time.monotonic() < until, "a process of the program is left"
+            time.sleep(0.05)
+
+
+def test_a_program_that_prints_without_end_is_ended(tmp_path: Path) -> None:
+    argv = _script(tmp_path, "while True: print('x' * 1000)\n")
+    started = time.monotonic()
+    with pytest.raises(subprocess.SubprocessError):
+        ask_program(argv, env=dict(os.environ), timeout=60)
+    assert time.monotonic() - started < 20 and MAX_ANSWER_BYTES <= 2**20
+
+
+def test_a_program_that_can_not_start_is_said(tmp_path: Path) -> None:
+    with pytest.raises(OSError):
+        ask_program([str(tmp_path / "missing")], env={}, timeout=5)
+
+
 def test_a_link_to_another_folder_is_not_the_programs_own_part(program: Path, tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -164,6 +247,10 @@ def test_the_session_knows_the_memory_of_its_own_model() -> None:
     partly = own_memory(Placement(PARTLY, "x", 1, 2, 2000, 2000, card_growth_mib=2300), 8192)
     assert "GPU_PARTIAL_OFFLOAD" in [item.code for item in constraints_of(partly)]
     assert (moved.card_mib, moved.spread_mib) == (5000, 3000)  # 3000 MiB can not be the driver
+    for growth in (-1000, 1900):  # another program gave memory back during the load: what is left is not of this model
+        lower = own_memory(Placement(ON_CARD, "x", 1, 1, 2000, 100, card_growth_mib=growth), 8192)
+        assert lower.refusal == "GPU_MEMORY_BASE_MOVED"
+    assert own_memory(Placement(ON_CARD, "x", 1, 1, 2000, 100, card_growth_mib=1940), 8192).refusal is None  # it moves by itself
     assert own_memory(Placement(PROCESSOR_ONLY, NO_DEVICE, None, None, 0, 857, 344), 8192).card_mib == 0
     for unknown in (None, Placement(UNKNOWN, "x")):
         assert own_memory(unknown, 8192).refusal == "GPU_MEMORY_NOT_ATTRIBUTABLE"

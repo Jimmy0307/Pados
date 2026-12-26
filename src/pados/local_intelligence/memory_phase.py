@@ -25,6 +25,7 @@ CARD, PROCESSOR = "CARD", "PROCESSOR"
 DIFFERENCE, OF_THE_PROCESS, SESSION, NONE = "CARD_DIFFERENCE", "PROCESS", "EXCLUSIVE_SESSION", "NONE"
 STEADY_MIB = 64  # the card moves by a few MiB by itself
 CYCLES = 3
+USED = "MODEL_USED_DURING_MEASUREMENT"
 SETTLE_SECONDS, SETTLE_STEP = 12.0, 0.5
 _MIB = 2**20
 
@@ -68,6 +69,10 @@ def derived(context: int, *, before: int | None, loaded: int | None, after: int 
     return found
 
 
+class ModelUsed(Exception):
+    """The model did not leave the memory, or came back by itself: somebody else uses it, and no figure would be its own."""
+
+
 class Runtime(Protocol):
     def get(self, path: str) -> dict[str, Any]: ...
     def unload(self, model: str) -> None: ...
@@ -95,9 +100,12 @@ class MemoryPhase:
     def _without(self) -> int | None:
         """The card without the model: the program that had it needs a moment to go."""
         self.client.unload(self.model)
-        last, waited = None, 0.0
+        last, waited, left = None, 0.0, False
         while waited < SETTLE_SECONDS:
             gone = _loaded(self.client, self.model) is None
+            if left and not gone:
+                raise ModelUsed
+            left = gone
             now = self.card() if gone else None
             if gone and now is None:
                 return None  # no reading of the card can be had
@@ -105,7 +113,13 @@ class MemoryPhase:
                 return now
             last, waited = now, waited + SETTLE_STEP
             self.sleep(SETTLE_STEP)
+        if not left:
+            raise ModelUsed
         return last
+
+    def release(self) -> None:
+        """Unload, and be sure that nobody else holds the model."""
+        self._without()
 
     def _cycle(self, context: int, before: int | None) -> tuple[ModelMemory, int | None]:
         self.load(context)

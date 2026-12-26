@@ -127,6 +127,27 @@ def test_a_card_that_only_others_use_is_refused_with_the_reason(world: Any, monk
     assert reports(settings) == []
 
 
+def _answers(runtime: FakeOllama) -> int:
+    return sum(1 for item in runtime.requests if item.get("messages"))
+
+
+def test_a_model_that_others_use_ends_the_measurement_at_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, runtime, models = world
+    monkeypatch.setattr(memory_phase, "SETTLE_SECONDS", 0.5)
+    runtime.used_by_others = True
+    said = measure(models).output
+    assert "REFUSED MODEL_USED_DURING_MEASUREMENT" in said and "Do not use" in said and "請勿使用" in said
+    assert _answers(runtime) == 0 and reports(settings) == []
+
+
+def test_a_card_that_moves_ends_the_measurement_before_the_long_tasks(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, runtime, models = world
+    monkeypatch.setattr(QuietSampler, "others", 7000)
+    monkeypatch.setattr(memory_phase, "SETTLE_STEP", 0.01)
+    assert "REFUSED GPU_MEMORY_BASE_MOVED" in measure(models).output
+    assert _answers(runtime) <= memory_phase.CYCLES
+
+
 def test_a_model_on_the_processor_gets_a_profile_that_says_so(world: Any) -> None:
     settings, runtime, models = world
     runtime.size_vram = 0
