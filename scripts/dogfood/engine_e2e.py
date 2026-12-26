@@ -133,15 +133,15 @@ def reports(run: dogfood.Run, runner: kinds.Runner) -> None:
 
 def connection(ctx: identity.Context, control_value: str) -> None:
     """The same request with an address of this computer is saved, so only the address can be the reason of the refusal."""
-    token = {"X-PADOS-Control-Token": control_value}
+    headers = {"X-PADOS-Control-Token": control_value}
 
     def save(name: str, endpoint: str) -> identity.Reply:
-        revision = ctx.http.request("GET", "/control/providers", None, token).body["setup_revision"]
+        revision = ctx.http.request("GET", "/control/providers", None, headers).body["setup_revision"]
         return ctx.http.request("PUT", f"/control/providers/{name}", {"expected_revision": revision, "kind": "ollama", "display_name": "Other",
-                                                                      "endpoint": endpoint}, token)
+                                                                      "endpoint": endpoint}, headers)
 
     refused = save("other-computer", "http://192.168.7.7:11434")
-    listed = ctx.http.request("GET", "/control/providers", None, token).text
+    listed = ctx.http.request("GET", "/control/providers", None, headers).text
     here = save("this-computer", f"http://127.0.0.1:{identity.free_port()}")
     ctx.run.record("a_model_on_another_computer_is_refused_before_it_is_saved", refused.status == 422
                    and "PROVIDER_ENDPOINT_ON_ANOTHER_COMPUTER" in refused.text and "other-computer" not in listed and here.status == 200,

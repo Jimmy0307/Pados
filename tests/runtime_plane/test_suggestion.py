@@ -17,7 +17,7 @@ from pados.exclusive_inference.live import LARGE, SMALL, evaluation_file
 from pados.local_intelligence.live import LiveLocalState
 from pados.providers import execution_binding, selection
 from pados.runtime_plane.plan import gateway_model_ref
-from pados.runtime_plane.suggestion import KINDS, ModelSuggester, tier_advice
+from pados.runtime_plane.suggestion import KINDS, ModelSuggester, _beside, tier_advice
 from tests.local_intelligence.live_chain_support import Clock, fake_profiler
 from tests.runtime_plane.test_plan import PROFILE, PROJECT, World, world
 
@@ -110,7 +110,8 @@ def test_the_advice_does_not_say_unmeasured_beside_a_measured_model(world: World
     assert "MEASURED_FOR_THIS" in found["considered"][0]["reasons"]
     assert (found["advice"]["reason"], found["advice"]["tier"]) == ("MEASURED_NOT_COMPARED", "SMALL_MODEL")
     unmeasured = tier_advice(next(iter(KINDS.values())), interactive=False)
-    assert unmeasured.reason == "NO_MEASURED_LOCAL_MODEL"  # without a measured model it stays as it was
+    assert unmeasured.reason == "NO_MEASURED_LOCAL_MODEL"
+    assert _beside(unmeasured, []) == _beside(unmeasured, [{"success_floor": None}]) == unmeasured  # nothing measured: as it was
 
 
 def test_the_advice_reads_the_stored_evaluations_and_a_broken_one_is_no_result() -> None:

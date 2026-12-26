@@ -434,7 +434,7 @@ above the limit and among the first five. "False": a question without an answer 
 
 The limit stays: on the choosing half every lower one gave more false results. 12 of the 16 false ones at 0.28 were questions about the subject of a
 passage that ask for something it does not say. So if a search finds nothing, that does not mean that the documents do not say it: ask again with
-words that they probably use. The keyword ranking, which is not in this table, finds those. The set has one author and short passages,
+words that they probably use. The keyword ranking, which is not in this table, can find those. The set has one author and short passages,
 and 12 questions per group are few; it does not show that one language is found better than another.
 
 Read these numbers with care. One author wrote the questions and chose the right documents, the Chinese documents are short

@@ -8,6 +8,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "stage_b"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "resources"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capability_profile_support import LICENSE, counted, make_profile, observations  # noqa: E402
 from fake_ollama import MANIFEST_HEX  # noqa: E402
 from li_fakes import NOW, session, windows_rtx_host, windows_rtx_runner  # noqa: E402
