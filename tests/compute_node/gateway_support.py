@@ -81,7 +81,7 @@ def sim_stats(port: int) -> dict[str, Any]:
         return dict(json.loads(response.read()))
 
 
-def self_signed_certificate(directory: Path) -> tuple[Path, Path] | None:
+def self_signed_certificate(directory: Path, names: str = "IP:127.0.0.1") -> tuple[Path, Path] | None:
     """A throwaway certificate for 127.0.0.1 made with the ``openssl`` binary (no Python dependency); None without it."""
     binary = shutil.which("openssl")
     if binary is None:
@@ -89,6 +89,6 @@ def self_signed_certificate(directory: Path) -> tuple[Path, Path] | None:
     cert, key = directory / "sim-cert.pem", directory / "sim-key.pem"
     result = subprocess.run(  # noqa: S603 - fixed arguments, test-only
         [binary, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
-         "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(cert)],
+         "-addext", f"subjectAltName={names}", "-keyout", str(key), "-out", str(cert)],
         capture_output=True, timeout=60, check=False)
     return (cert, key) if result.returncode == 0 and cert.is_file() and key.is_file() else None

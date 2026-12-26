@@ -8,7 +8,6 @@ cookie or proxy setting is used.
 from __future__ import annotations
 
 import http.client
-import ipaddress
 import json
 import socket
 import ssl
@@ -17,6 +16,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
+
+from pados.connectivity.public_address import is_public_address
 
 AGENT = "pados-model-download"
 MAX_REDIRECTS, CONNECT_SECONDS, READ_SECONDS = 5, 10.0, 60.0
@@ -32,19 +33,6 @@ class DownloadRefused(Exception):  # noqa: N818 - a refusal, not an internal err
 
 
 Connector = Callable[[str], http.client.HTTPConnection]
-
-
-# Addresses that carry another one, or once did. ``ipaddress`` calls some of them global, and a translator on the way
-# would turn them into an address inside this network: IPv4-compatible, NAT64, Teredo, 6to4 and its relays, site-local.
-_CARRIERS = tuple(ipaddress.ip_network(item) for item in (
-    "::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2002::/16", "fec0::/10", "192.88.99.0/24"))
-
-
-def _public(address: str) -> bool:
-    found = ipaddress.ip_address(address)
-    if isinstance(found, ipaddress.IPv6Address) and found.ipv4_mapped is not None:
-        found = found.ipv4_mapped
-    return found.is_global and not found.is_multicast and not any(found in item for item in _CARRIERS)
 
 
 class _Pinned(http.client.HTTPSConnection):
@@ -63,7 +51,7 @@ def connect_public(host: str) -> http.client.HTTPConnection:
         addresses = [str(item[4][0]) for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
     except (OSError, UnicodeError):
         raise DownloadRefused("DOWNLOAD_ADDRESS_NOT_FOUND", 502) from None
-    if not addresses or not all(_public(item) for item in addresses):
+    if not addresses or not all(is_public_address(item) for item in addresses):
         raise DownloadRefused("DOWNLOAD_ADDRESS_NOT_PUBLIC", 422)
     return _Pinned(host, addresses[0])
 

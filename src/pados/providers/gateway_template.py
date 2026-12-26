@@ -5,6 +5,9 @@ It writes the same contract file a person would write, through the same validati
 a DISABLED provider entry. Nothing is contacted. The key is named by its environment variable only. No price is filled
 in, because PADOS does not know what the owner pays. Using a model still needs the provider to be enabled and the model
 to be authorized for a project at the terminal.
+
+The contract is for the internet only (``public_only``). A server in the house or the company is reached as a device, or
+as an enterprise gateway with a contract written for it.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from pados.compute_node.gateway_contract import (
     is_loopback_host,
     parse_gateway_contract,
 )
+from pados.connectivity.public_address import is_public_address
 from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.enterprise.classification import DataClassification
 from pados.providers.setup import (
@@ -61,7 +65,7 @@ def contract_document(api: PublicApi) -> dict[str, Any]:
     models = {"method": "GET", "path": "/models"}
     return {
         "schema_version": GATEWAY_CONTRACT_SCHEMA, "provider_id": api.provider_id, "display_name": api.display_name,
-        "base_url": api.base_url, "auth": {"scheme": "bearer", "auth_ref": f"secretref://env/{api.auth_env}"},
+        "base_url": api.base_url, "public_only": True, "auth": {"scheme": "bearer", "auth_ref": f"secretref://env/{api.auth_env}"},
         "health": {"route": models}, "discovery": {"route": models, "models_path": "data", "id_field": "id"},
         # No model_path: these services answer with a dated name for the model that was asked for.
         "chat": {"route": {"method": "POST", "path": "/chat/completions"}, "request_template": body,
@@ -73,13 +77,21 @@ def contract_document(api: PublicApi) -> dict[str, Any]:
         "policy": {"max_classification": api.max_classification.value, "execution_enabled": True}}
 
 
+def _may_be_public(host: str) -> bool:
+    """A name is judged when the connection is made; what it leads to now may be something else then."""
+    try:
+        return is_public_address(host)
+    except ValueError:
+        return not is_loopback_host(host)
+
+
 def _checked(api: PublicApi, folder: Path) -> tuple[GatewayContract, ProviderSettings]:
     if not ENV_NAME.fullmatch(api.auth_env):  # before anything else: a key pasted here must not travel further
         raise SetupError("PROVIDER_AUTH_ENV_NAME_INVALID")
     if api.max_classification not in {DataClassification.PUBLIC, DataClassification.INTERNAL}:
         raise SetupError("PROVIDER_CLOUD_CLASSIFICATION_TOO_HIGH")
     url = gateway_base_url(api.base_url)
-    if url is None or not url.startswith("https://") or is_loopback_host(httpx.URL(url).host):
+    if url is None or not url.startswith("https://") or not _may_be_public(httpx.URL(url).host):
         raise SetupError("PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS")
     entry = parse_settings({
         "provider_id": api.provider_id, "kind": GATEWAY_KIND, "display_name": api.display_name, "enabled": False,

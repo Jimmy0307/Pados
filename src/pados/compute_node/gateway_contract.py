@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator
 
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.secrets import is_secret_ref, looks_like_secret, reserved_ref
@@ -345,6 +345,15 @@ class GatewayContract(BaseModel):
     idempotency: IdempotencySpec = Field(default_factory=IdempotencySpec)
     max_context_tokens: int = Field(default=8192, ge=256, le=2_000_000)
     policy: GatewayPolicy = Field(default_factory=GatewayPolicy)
+    # For an API on the internet: a name that leads to a private address, or to this computer, is refused when the
+    # connection is made. Off for a gateway in a company or a house, whose address is private.
+    public_only: bool = False
+
+    @model_serializer(mode="wrap")
+    def without_unused_rule(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """An authorization names the content of the contract; contracts from before this rule keep theirs."""
+        found: dict[str, Any] = handler(self)
+        return found if self.public_only else {key: value for key, value in found.items() if key != "public_only"}
 
     @field_validator("schema_version")
     @classmethod
