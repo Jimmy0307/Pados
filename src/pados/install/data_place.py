@@ -22,6 +22,7 @@ from pathlib import Path
 from pados.connectivity.storage import store_lock
 from pados.enterprise.key_store import PLACE, InstallationSecrets, scope_of
 from pados.identity import private_folders
+from pados.identity.long_paths import given
 from pados.identity.private_folders import FolderOfAdministrators, closed_folders, is_of_administrators, take_for_account
 from pados.install import home_marker
 from pados.install.config_edit import write_text
@@ -90,7 +91,7 @@ def _names(home: Path) -> set[str]:
     try:
         return {path.name.casefold() for path in home.iterdir()}
     except PermissionError:
-        code = FolderOfAdministrators.code if is_of_administrators(home) else "DATA_OF_ANOTHER_ACCOUNT"
+        code = FolderOfAdministrators.code if is_of_administrators(given(home)) else "DATA_OF_ANOTHER_ACCOUNT"
         raise PostgresError(code) from None
 
 
@@ -147,6 +148,7 @@ def make_ready(home: Path) -> None:
 def make_private(home: Path) -> None:
     """Data that was copied can be read by every account of the new place, and PADOS refuses its own store of sessions then. Data that was
     used on this disk with another account, as on another computer, cannot be opened at all: seen before anything is changed."""
+    home = given(home)
     if any(not is_of_administrators(folder) for folder in closed_folders(home, repair=False)):
         raise PostgresError("DATA_OF_ANOTHER_ACCOUNT")
     try:

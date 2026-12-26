@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from pados.enterprise import key_store
-from pados.identity.long_paths import deep
+from pados.identity.long_paths import deep, given
 from pados.identity.private_folders import closed_folders
 from pados.install import control_token, home_marker, shared_files
 from pados.install.home import config_file
@@ -130,7 +130,7 @@ def delete(home: Path) -> list[str]:
         raise NotAPadosHome(NotAPadosHome.code)
     config_file(home).unlink(missing_ok=True)  # first: half-deleted data is never started again
     forget_keys(home)  # while the folder is there: it says whose they are
-    whole = Path(deep(home))  # a project, and what was put aside from it, can have paths of any length
+    whole = Path(deep(given(home)))  # a project, and what was put aside from it, can have paths of any length
     for folder in (whole, *(path for path in whole.iterdir() if _ASIDE.fullmatch(path.name) and path.is_dir() and not _is_link(path))):
         _delete_what_pados_made(folder)
     left = sorted(path.relative_to(home).as_posix() for folder in home.iterdir() if folder.name != home_marker.MARKER

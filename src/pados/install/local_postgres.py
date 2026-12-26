@@ -452,6 +452,9 @@ _KEPT_CHOICES = {"timezone", "log_timezone", "datestyle", "default_text_search_c
 _CHOICE = re.compile(r"\s*(\w+)\s*=\s*('[\w ,.+/-]{1,64}'|[\w.+-]{1,64})\s*(?:#.*)?")
 
 
+CONFIGURATION = ("postgresql.conf", "postgresql.auto.conf", "pg_hba.conf", "pg_ident.conf")
+
+
 def own_configuration(data: Path) -> None:
     """For a cluster that was carried here: its configuration is written again. That can name programs and libraries for the server to run
     (``archive_command``, ``shared_preload_libraries``, ``include``). Of the old text only plain values that initdb chose stay."""
@@ -460,9 +463,8 @@ def own_configuration(data: Path) -> None:
     except OSError:
         lines = []
     chosen = {found.group(1): found.group(2) for line in lines if (found := _CHOICE.fullmatch(line)) and found.group(1) in _KEPT_CHOICES}
-    texts = {"postgresql.conf": "".join(f"{name} = {value}\n" for name, value in chosen.items()) + _CONFIGURATION,
-             "postgresql.auto.conf": "# Written by PADOS.\n", "pg_hba.conf": _HBA, "pg_ident.conf": "# Written by PADOS.\n"}
-    for name, content in texts.items():
+    texts = ("".join(f"{name} = {value}\n" for name, value in chosen.items()) + _CONFIGURATION, "# Written by PADOS.\n", _HBA, "# Written by PADOS.\n")
+    for name, content in zip(CONFIGURATION, texts, strict=True):
         write_text(data / name, content)
 
 

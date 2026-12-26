@@ -87,14 +87,13 @@ def test_a_name_that_is_found_is_taken_as_it_is_written(tmp_path: Path) -> None:
     odd.mkdir(parents=True)
     (odd / "in the odd one").write_text("x", encoding="ascii")
     (tmp_path / "home" / "x").mkdir()
-    found = {path.relative_to(tmp_path).as_posix(): entry.path for path, entry in long_paths.below(tmp_path / "home.")}
-    assert set(found) == {"home./x.", "home./x", "home./x./in the odd one"} and found["home./x."] == str(odd)
+    found = {path.relative_to(tmp_path).as_posix(): entry.path for path, entry in long_paths.below(tmp_path / "home")}
+    assert set(found) == {"home/x.", "home/x", "home/x./in the odd one"} and found["home/x."] == str(odd)
     shutil.rmtree(odd)
 
 
-def test_a_given_path_is_the_one_that_windows_means() -> None:
-    """A given path means what it means to every other program: Windows drops a dot at the end of a name."""
-    assert long_paths.deep(Path("C:/a./b.")) == long_paths.deep("C:\\a\\b") == "\\\\?\\C:\\a\\b"
+def test_a_path_is_written_for_windows() -> None:
+    assert long_paths.deep(Path("C:/a/b")) == "\\\\?\\C:\\a\\b"
     assert long_paths.deep("\\\\server\\share\\a") == "\\\\?\\UNC\\server\\share\\a"
     assert long_paths.deep(long_paths.deep(Path("C:/a"))) == "\\\\?\\C:\\a"
     assert long_paths.deep(Path("C:/a/../b")) == "\\\\?\\C:\\b" and long_paths.deep("x") == "\\\\?\\" + os.path.abspath("x")

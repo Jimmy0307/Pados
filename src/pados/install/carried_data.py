@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import stat
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from typing import Any
 
 from pados.enterprise.key_store import scope_of
 from pados.identity import private_folders
-from pados.identity.long_paths import LONGEST, below, deep, is_link
+from pados.identity.long_paths import LONGEST, below, deep, given, is_link
 from pados.install import carried_settings, control_token, data_place, home_marker, local_postgres, moved_home
 from pados.install.config_edit import write_text
 from pados.install.envfile import read_config
@@ -42,13 +43,14 @@ _NUMBERS = re.compile(r"\d{1,6}(\.\d{1,6}){1,3}([-+][0-9A-Za-z.+-]{1,40})?")
 _NO_COPY = "not-here"  # the next step makes the copy from the package
 _SETTINGS = "settings.json"
 
-# What stays, written exactly so. Everything else goes aside, also what PADOS of a later version makes: then this list is to be changed.
-_TOP = re.compile(r"config|data|backups|models|before-\d{14}|" + re.escape(home_marker.MARKER))
-_DATA = re.compile(r"artifacts|corpus|workspace|objects|restored-\d{14}|local|postgres")
-_LOCAL = re.compile(r"settings\.json|record-deletions\.jsonl|rejected-content\.jsonl")
+# What stays. The names of PADOS count in capital letters, too, because Windows finds them so; those with a time are written exactly so. Everything else goes aside, also what PADOS of a later version makes: then this list is to be changed.
+_TOP = re.compile(r"(?i:config|data|backups|models|" + re.escape(home_marker.MARKER) + r")|before-\d{14}")
+_DATA = re.compile(r"(?i:artifacts|corpus|workspace|objects|local|postgres)|restored-\d{14}")
+_LOCAL = re.compile(r"settings\.json|record-deletions\.jsonl|rejected-content\.jsonl", re.IGNORECASE)
+_CONFIG = re.compile(r"pados\.env", re.IGNORECASE)
 _CLUSTER = re.compile(r"PG_VERSION|base|current_logfiles|global|log|pg_(commit_ts|dynshmem|hba\.conf|ident\.conf|logical|multixact|notify|replslot|serial|"
-                      r"snapshots|stat|stat_tmp|subtrans|tblspc|twophase|wal|xact)|postgresql(\.auto)?\.conf")
-_FOLDERS = re.compile(r"config|data|backups|models|artifacts|corpus|workspace|objects|restored-\d{14}|local|postgres")
+                      r"snapshots|stat|stat_tmp|subtrans|tblspc|twophase|wal|xact)|postgresql(\.auto)?\.conf", re.IGNORECASE)
+_FOLDERS = re.compile(r"(?i:config|data|backups|models|artifacts|corpus|workspace|objects|local|postgres)|restored-\d{14}")
 # PADOS makes these again, and the person has nothing to do.
 _MADE_AGAIN = frozenset({"runtime", "cache", "logs", "state", "language-servers", "factory-toolchains", "exclusive-inference", "project-checks",
                          "model-downloads", "config/control.token", f"config/{STORAGE_PROFILE_FILE}"})
@@ -59,7 +61,7 @@ _ENTERED = {
     "connectivity.json": "pados connectivity", "remote": "pados remote", "extensions": "pados mcp / pados skill", "identity": "pados device",
     "acceptance": "pados key"}
 _IN_CONFIG = {"config/remote.json": "pados remote", "config/activation.json": "pados restore --switch-back"}
-_IN_PROJECT = re.compile(r"data/((?:workspace|restored-\d{14}/projects)/[^/]+)/.+")  # exactly as in _DATA; the second after "restore --activate"
+_IN_PROJECT = re.compile(r"(?i:data)/((?:(?i:workspace)|restored-\d{14}/(?i:projects))/[^/]+)/.+")  # as in _DATA; the second after "restore --activate"
 _COPY = re.compile(r"restored-\d{14}")
 _ASIDE = re.compile(r"before-\d{14}")
 _LONGEST = LONGEST
@@ -68,22 +70,26 @@ _SETTING = re.compile(r"PADOS_[A-Z0-9_]{1,80}")
 
 def take_over(program: Path, home: Path) -> None:
     """Only after the yes of a person. ``program``: the folder of the program that asked, whose files PADOS.exe has checked."""
+    home = given(home)
     links = _look_through(home)
     if _document(home / "runtime" / "current.json").get("pending") or (home / "state" / "database-exchange.json").exists():
         raise PostgresError("DATA_WITH_UNFINISHED_UPDATE")
     values = read_config(config_file(home)) if config_file(home).is_file() else None
     cluster = _cluster(program, home)
+    written = _written(home, cluster)
     data_place.make_private(home)
-    private_folders.inherit_below(home, lambda path: _is_aside(path, home))
-    if cluster is not None:
-        local_postgres.own_configuration(cluster.data)
     try:
+        private_folders.inherit_below(home, lambda path: _is_aside(path, home))
+        for path in written:
+            path.chmod(stat.S_IWRITE | stat.S_IREAD)  # from a disk that marks its files read-only
+        if cluster is not None:
+            local_postgres.own_configuration(cluster.data)
         _sort_out(program / "package" / "runtime", home, values, links)
-    except PermissionError:  # Windows moves no program that runs
+        if values is not None:
+            control_token.rotate(home)  # never the one that came with the data: whoever had the folder knows it
+        data_place.remember(home)
+    except PermissionError:  # all rights were seen before, so another program has a file open: Windows moves no program that runs
         raise PostgresError("PADOS_BUSY") from None
-    if values is not None:
-        control_token.rotate(home)  # never the one that came with the data: whoever had the folder knows it
-    data_place.remember(home)
 
 
 def _document(path: Path) -> dict[str, Any]:
@@ -124,7 +130,7 @@ def _look_through(home: Path) -> list[Path]:
 def _project(path: Path, home: Path) -> str | None:
     """The folder of the project that this lies in. One name can stand in the workspace and in a restored copy: the copy is named, too."""
     found = _IN_PROJECT.fullmatch(path.relative_to(home).as_posix())
-    return found.group(1).removeprefix("workspace/") if found else None
+    return re.sub(r"^(?i:workspace)/", "", found.group(1)) if found else None
 
 
 def _cluster(program: Path, home: Path) -> Cluster | None:
@@ -137,6 +143,17 @@ def _cluster(program: Path, home: Path) -> Cluster | None:
     if cluster.process() is not None:
         raise PostgresError("PADOS_BUSY")
     return cluster
+
+
+def _written(home: Path, cluster: Cluster | None) -> list[Path]:
+    """The files that PADOS writes again or deletes in their place."""
+    names = [home / home_marker.MARKER, config_file(home), home / "config" / CONTROL_TOKEN_FILE]
+    names += [cluster.data / name for name in local_postgres.CONFIGURATION] if cluster is not None else []
+    there = [path for path in names if path.exists()]
+    for path in there:
+        if not path.is_file():
+            raise PostgresError("DATA_PATH_NOT_USABLE", path.relative_to(home).as_posix())
+    return there
 
 
 # -- what stays and what goes -----------------------------------------------------------------------------------------------
@@ -182,7 +199,7 @@ def _sort_out(offered: Path, home: Path, values: dict[str, str] | None, links: S
 def _going(home: Path) -> list[Path]:
     """The allowed folders are looked into; of the stores of projects and documents, everything stays."""
     data = home / "data"
-    lists = [(home, _TOP), (home / "config", re.compile(r"pados\.env")), (data, _DATA), (data / "local", _LOCAL)]
+    lists = [(home, _TOP), (home / "config", _CONFIG), (data, _DATA), (data / "local", _LOCAL)]
     if (data / "postgres").is_dir():
         clusters = [path for path in (data / "postgres").iterdir() if path.name.isdigit() and (path / "PG_VERSION").is_file()]
         lists += [(data / "postgres", re.compile("|".join(path.name for path in clusters) or "(?!)")), *((path, _CLUSTER) for path in clusters)]
@@ -219,7 +236,7 @@ def _said_before(home: Path) -> list[str]:
 def _projects_said_before(home: Path) -> list[str]:
     data = home / "data"
     copies = [path / "projects" for path in data.iterdir() if _COPY.fullmatch(path.name)] if data.is_dir() else []
-    there = {path.name if folder.name != "projects" else path.relative_to(data).as_posix()
+    there = {path.name if folder.name == "workspace" else path.relative_to(data).as_posix()
              for folder in (data / "workspace", *copies) if folder.is_dir() for path in folder.iterdir()}
     return [item for item in (moved_home.notice(home) or {}).get("projects", ()) if item in there]
 

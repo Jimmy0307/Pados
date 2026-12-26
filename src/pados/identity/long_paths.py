@@ -2,8 +2,9 @@
 """Look through a folder whose paths can be longer than Windows allows by default.
 
 Without a setting of the computer, a path of 260 characters is "not found", and so is what lies in a folder of 248. Windows takes a path that
-begins with ``\\\\?\\`` as it is written: up to 32767 characters, and names that end with a dot or a space mean themselves. That is right for a
-name that was found in a folder, and wrong for a path that somebody typed: Windows drops a dot at the end there."""
+begins with ``\\\\?\\`` as it is written: up to 32767 characters, and names that it reads as something else in a usual path mean themselves
+(``nul`` and ``con`` are devices there, and a dot at the end is dropped). So a name that was found in a folder is never changed (``deep``), and
+only the folder that somebody typed is read as Windows reads it, once, where it comes in (``given``)."""
 from __future__ import annotations
 
 import os
@@ -15,13 +16,22 @@ LONGEST = 32767
 _AS_WRITTEN = "\\\\?\\"
 
 
+def given(path: Path) -> Path:
+    """The folder that Windows means by a path that came from outside, such as ``PADOS_HOME`` with a dot at its end."""
+    if sys.platform != "win32" or str(path).startswith("\\\\?\\"):
+        return path
+    text = os.path.abspath(path)
+    return path if text.startswith("\\\\.\\") else Path(text)  # a device is no folder
+
+
 def deep(path: str | os.PathLike[str]) -> str:
-    """The place that Windows means by this path, for a call of the system. Messages and stored paths keep the usual form. What has this
-    form already is left as it is."""
+    """The same place, for a call of the system. Messages and stored paths keep the usual form."""
     text = os.fspath(path)
     if sys.platform != "win32" or text.startswith(_AS_WRITTEN):
         return text
-    text = os.path.abspath(text)
+    text = text.replace("/", "\\")
+    if not os.path.isabs(text) or {".", ".."} & set(text.split("\\")):
+        text = os.path.abspath(text)
     return f"{_AS_WRITTEN}UNC{text[1:]}" if text.startswith("\\\\") else f"{_AS_WRITTEN}{text}"
 
 
@@ -43,4 +53,4 @@ def below(folder: Path, skip: Callable[[Path], bool] = lambda _: False) -> Itera
                     waiting.append((path, entry.path))
 
 
-__all__ = ["LONGEST", "below", "deep", "is_link"]
+__all__ = ["LONGEST", "below", "deep", "given", "is_link"]
