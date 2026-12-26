@@ -56,6 +56,7 @@ const CATALOG = Object.freeze({
   SERVICES_RUNNING: ['PADOS services are running.', 'pados down, then retry'],
   NO_PREVIOUS_RUNTIME: ['There is no previous runtime version to roll back to.', 'pados version'],
   ROLLBACK_INCOMPATIBLE: ['The database was migrated by the newer version; the previous version cannot use it.', 'go back together with the backup that the update made: pados update --rollback --with-backup'],
+  ROLLBACK_BACKUP_NOT_USABLE: ['The backup that the last update made is not there, or it is damaged. Nothing was changed.', 'if you moved it (for example to cold storage), put it back to the place in the message and try again; without it only pados update --rollback is possible, when the databases still fit'],
   BACKUP_FAILED: ['The backup or restore did not complete.', 'read the code in the message; docs: BACKUP_RESTORE.md'],
   STORAGE_FAILED: ['The storage command did not finish.', 'make a new preview and confirm that one; docs: OPERATIONS_GUIDE.md'],
   RUNTIME_COMMAND_FAILED: ['A PADOS runtime command failed.', 'pados doctor (details: run again with --debug)'],
