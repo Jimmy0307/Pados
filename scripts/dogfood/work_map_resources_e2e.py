@@ -86,15 +86,17 @@ def projections(ctx: identity.Context, browser: identity.Browser, project_name: 
                and summary["trends"]["storage_bytes"]["reason"] == "HISTORY_NOT_RECORDED",
                http=status, statuses={k: m["status"] for k, m in metrics.items()},
                unknown={k: m["reason"] for k, m in metrics.items() if not m["measured"]})
-    candidates = plan.get("candidates", [])
+    # On a new installation nothing is old enough to be a candidate. So every place of the plan is looked at, not only those.
+    candidates, offered = plan.get("candidates", []), [*plan.get("candidates", []), *plan.get("nothing_due", [])]
+    kept = {place["location_id"]: place for place in plan.get("protected", [])}
     run.record("cleanup_plan_is_a_preview_that_protects_evidence", plan.get("deletes") is False
                and plan.get("plan_only") is True and plan.get("execute", {}).get("available") is False
-               and not any(c["category"] in PROTECTED_CATEGORIES for c in candidates)
-               and not any(re.search(r"EVIDENCE|RECEIPT|DECISION|AUDIT|LEDGER", k) for c in candidates
+               and bool(offered) and not any(c["category"] in PROTECTED_CATEGORIES for c in offered)
+               and not any(re.search(r"EVIDENCE|RECEIPT|DECISION|AUDIT|LEDGER", k) for c in offered
                            for k in c["data_kinds"])
-               and "job_artifacts" in {p["location_id"] for p in plan.get("protected", [])},
-               candidates=[c["location_id"] for c in candidates],
-               protected=sorted(p["location_id"] for p in plan.get("protected", [])),
+               and kept.get("job_artifacts", {}).get("bytes", 0) > 0 and all(place.get("reason") for place in kept.values()),
+               candidates=[c["location_id"] for c in candidates], nothing_due=[(c["location_id"], c["reason"]) for c in plan.get("nothing_due", [])],
+               protected=sorted(kept),
                execute=plan.get("execute"))
 
 

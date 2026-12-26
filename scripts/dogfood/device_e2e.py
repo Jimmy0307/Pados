@@ -114,7 +114,7 @@ def authorize(env: dict[str, str], node_id: str, project_id: str) -> None:
     authorize_device(settings, node_id, projects=(project_id,), models=available_models(evidence), evidence=evidence)
 
 
-def joins(ctx: identity.Context, second: Second, devices: Devices) -> str:
+def joins(ctx: identity.Context, second: Second, devices: Devices, elsewhere: Devices, model: ModelStandIn) -> str:
     run, project_id = ctx.run, devices.work.project_id
     listening = second.start()
     added = run.command("node_add", [sys.executable, "-m", "pados.cli.main", "node", "add", "--code-file", str(second.code)], ctx.env, check=False)
@@ -123,6 +123,7 @@ def joins(ctx: identity.Context, second: Second, devices: Devices) -> str:
     node_id = str(found.get("node_id"))
     run.record("a_device_joins_with_its_code_and_may_do_nothing_yet", second.made.returncode == 0 and listening and added.returncode == 0
                and found.get("name") == NAME and found["authorized"] is False and found["encrypted"] is True, device=found, added=added.returncode)
+    gets_no_work_without_authorization(run, elsewhere, model)
     authorize(ctx.env, node_id, project_id)
     allowed = devices.device()
     run.record("a_person_authorizes_it_for_one_project", allowed["authorized"] is True and allowed["projects"] == [project_id],
@@ -131,6 +132,21 @@ def joins(ctx: identity.Context, second: Second, devices: Devices) -> str:
     run.record("the_home_computer_sees_its_models_and_state", seen.get("state") == "ONLINE" and len(seen["models"]) == 1
                and MODEL in seen["models"][0]["model_id"] and bool(seen["measured_resources"]), device=seen)
     return node_id
+
+
+def gets_no_work_without_authorization(run: dogfood.Run, devices: Devices, model: ModelStandIn) -> None:
+    """In a project of its own that is never authorized: the device is known, reachable and chosen first there, and gets nothing."""
+    work = devices.work
+    ruled, _ = work.call("POST", "/control/devices/rule", {"project_id": work.project_id, "mode": "DEVICE_FIRST"})
+    created = work.create("沒有授權的專案")
+    work.post("tasks", {"title": "摘要手冊", "work_kind": "SUMMARIZE", "idempotency_key": product.key("web-task")})
+    work.post("confirm", {"expected_hash": work.page["goal"]["content_hash"]})
+    reasons = [item["reason"] for item in work.page["preview"]["left_out"]]  # the same steps give a plan once the device is authorized
+    refused = work.submit()
+    sent = devices.page()["work"]
+    run.record("a_device_that_nobody_authorized_gets_no_work", ruled == created == 200 and refused == (409, "PLAN_HAS_NO_STEPS")
+               and reasons == ["LOCAL_MODEL_NOT_READY"] and model.calls == 0 and not sent, rule_http=ruled, refused=refused, left_out=reasons,
+               work=sent, model_calls=model.calls)
 
 
 def works(run: dogfood.Run, devices: Devices, model: ModelStandIn, node_id: str) -> None:
@@ -170,7 +186,8 @@ def exercise(args: argparse.Namespace, ctx: identity.Context) -> None:
             browser, name = flow_run.paired(ctx, "Device E2E"), f"裝置 {int(time.time())}"
             project_id, _ = work_e2e.new_project(browser, name)
             devices = Devices(work_e2e.Work(browser, project_id))
-            node_id = joins(ctx, second, devices)
+            elsewhere = Devices(work_e2e.Work(browser, work_e2e.new_project(browser, f"{name} B")[0]))
+            node_id = joins(ctx, second, devices, elsewhere, model)
             works(ctx.run, devices, model, node_id)
             is_lost_and_comes_back(ctx.run, devices, model, second)
             flow_run.page(args, ctx, "devices-live.spec.ts", "the_page_shows_the_device_and_its_work", PADOS_E2E_NODE_ID=node_id,

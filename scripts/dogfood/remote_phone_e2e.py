@@ -106,7 +106,8 @@ def browser_part(ctx: identity.Context, args: Any, phones: Phones, sha: str) -> 
                             errors="replace", timeout=900, shell=os.name == "nt")
     (ctx.run.out / "playwright_phone.log").write_text(f"exit={result.returncode}\n{result.stdout}\n{result.stderr}", encoding="utf-8")
     summary = [line.strip() for line in result.stdout.splitlines() if re.search(r"\d+ (passed|failed|skipped)", line)]
-    ctx.run.record("playwright_phone_to_accepted_result", result.returncode == 0 and any("1 passed" in line for line in summary),
+    ctx.run.record("playwright_phone_to_accepted_result", result.returncode == 0 and any("1 passed" in line for line in summary)
+                   and not any("skipped" in line for line in summary),
                    exit=result.returncode, summary=summary, screenshots=sorted(item.name for item in evidence.glob("*.png")))
 
 
@@ -117,9 +118,16 @@ def accepted_state(run: dogfood.Run, remote: Remote, args: Any) -> None:
         commits = [str(row[0]) for row in proof.execute("SELECT status FROM state_proof_commits").fetchall()]
     run.record("the_accepted_result_is_in_the_project_state", commits == ["COMMITTED"] and len(done.get("receipts", [])) == 2
                and [job["status"] for job in done.get("assignments", [])] == ["SUCCEEDED"], commits=commits, task=done)
-    text = json.dumps([remote.call("owner", "GET", path)[1] for path in ("/work-map", "/attention", "/jobs")])
+    answers = [remote.call("owner", "GET", path) for path in ("/work-map", "/attention", "/jobs")]
+    text = json.dumps([body for _, body in answers])
     leaks = [part for part in (str(args.workspace), str(args.workspace).replace("\\", "\\\\"), "stdout", "command_id") if part in text]
-    run.record("the_phone_receives_no_path_or_command", not leaks, leaks=leaks)
+    run.record("the_phone_receives_no_path_or_command", [status for status, _ in answers] == [200] * 3 and bool(answers[0][1]["tasks"])
+               and bool(answers[2][1]["jobs"]) and not leaks, leaks=leaks, characters=len(text))
+
+
+# Each for its own reason: who is not known, who may not do it, and a request that may not say this at all.
+REFUSED = {"wrong_proof": 401, "viewer_may_not_cancel": 403, "neighbour_may_not_cancel": 403, "neighbour_own_project_in_the_body": 422,
+           "client_chooses_no_kind": 422}
 
 
 def refusals(run: dogfood.Run, remote: Remote, phones: Phones) -> None:
@@ -136,12 +144,12 @@ def refusals(run: dogfood.Run, remote: Remote, phones: Phones) -> None:
         "client_chooses_no_kind": remote.call("owner", "POST", "/intents", {**body, "intent_id": "e2e-kind-1", "intent_type": "START_TASK",
                                               "human_message": "x", "work_kind": "CHECK_LINKS"})[0],
     }
-    run.record("refusals_hold", all(status in {401, 403, 404, 409, 422} for status in answers.values()), **answers)
+    run.record("refusals_hold", answers == REFUSED, **answers)
     seen = remote.call("neighbour", "GET", "/work-map")[1]
     run.record("another_project_sees_nothing", seen["tasks"] == [] and seen["runs"] == [] and phones.projects["library"] not in json.dumps(seen))
     resumed = remote.call("owner", "POST", f"{path}/resume", {**body, "intent_id": "e2e-resume-1"})
     ended = remote.call("owner", "POST", f"{path}/cancel", {**body, "intent_id": "e2e-cancel-1"})
-    run.record("no_remote_resume_and_no_second_end", "PAUSED" not in str(resumed) and (resumed[1] or {}).get("outcome") != "RESUMED"
+    run.record("no_remote_resume_and_no_second_end", (resumed[1] or {}).get("outcome") == "JOB_ALREADY_TERMINAL"
                and (ended[1] or {}).get("outcome") == "JOB_ALREADY_TERMINAL", resume=resumed, cancel=ended)
     sent = {**body, "intent_id": "e2e-task-1", "intent_type": "START_TASK", "human_message": "Count the chapters"}
     first, second = (remote.call("owner", "POST", "/intents", sent) for _ in range(2))

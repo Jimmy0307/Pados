@@ -268,7 +268,7 @@ def leak_scan(ctx: identity.Context) -> None:
     in_replies = sum(1 for text in bodies for value in tokens if value in text)
     files = [p for p in ctx.run.out.rglob("*") if p.is_file() and p.suffix in {".log", ".json", ".txt"}]
     in_files = sorted(p.name for p in files for value in tokens if value in p.read_text("utf-8", "replace"))
-    ctx.run.record("no_control_token_leak", bool(tokens) and in_replies == 0 and not in_files,
+    ctx.run.record("no_control_token_leak", bool(tokens) and bool(bodies) and bool(files) and in_replies == 0 and not in_files,
                    replies_scanned=len(bodies), files_scanned=len(files), in_replies=in_replies, in_files=in_files)
 
 

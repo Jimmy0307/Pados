@@ -83,7 +83,7 @@ def project_code(ctx: identity.Context, runner: kinds.Runner, project_id: str, n
     ProjectCheckStore(Path(ctx.env["PADOS_PROJECT_CHECKS"])).put(project_id, check)
     gate, status, files = runner.make("PROJECT_CHECK", {"check": "tests", "language": "en"})
     report = files.get("check-report.md", b"").decode("utf-8")
-    ctx.run.record("a_registered_check_runs_in_the_real_sandbox", before[0] in {409, 422} and gate and status == "COMPLETED"
+    ctx.run.record("a_registered_check_runs_in_the_real_sandbox", before[0] == 422 and "PROJECT_CHECK_NOT_REGISTERED" in str(before[1]) and gate and status == "COMPLETED"
                    and b"one check passed" in files.get("check-output.txt", b"") and commit[:7] in report,
                    project=name, before=str(before)[:200], status=status, report=report[:900])
     gate, status, files = runner.make("PYTHON_SYMBOLS", {"language": "en"})
@@ -132,11 +132,20 @@ def reports(run: dogfood.Run, runner: kinds.Runner) -> None:
 
 
 def connection(ctx: identity.Context, control_value: str) -> None:
-    body = {"provider_id": "other-computer", "kind": "ollama", "display_name": "Other", "enabled": True, "endpoint": "http://192.168.7.7:11434"}
-    refused = ctx.http.request("PUT", "/control/providers/other-computer", body, {"X-PADOS-Control-Token": control_value})
-    listed = ctx.http.request("GET", "/control/providers", None, {"X-PADOS-Control-Token": control_value})
-    ctx.run.record("a_model_on_another_computer_is_refused_before_it_is_saved", refused.status in {400, 409, 422}
-                   and "other-computer" not in listed.text, http=refused.status, reply=refused.text[:300])
+    """The same request with an address of this computer is saved, so only the address can be the reason of the refusal."""
+    token = {"X-PADOS-Control-Token": control_value}
+
+    def save(name: str, endpoint: str) -> identity.Reply:
+        revision = ctx.http.request("GET", "/control/providers", None, token).body["setup_revision"]
+        return ctx.http.request("PUT", f"/control/providers/{name}", {"expected_revision": revision, "kind": "ollama", "display_name": "Other",
+                                                                      "endpoint": endpoint}, token)
+
+    refused = save("other-computer", "http://192.168.7.7:11434")
+    listed = ctx.http.request("GET", "/control/providers", None, token).text
+    here = save("this-computer", f"http://127.0.0.1:{identity.free_port()}")
+    ctx.run.record("a_model_on_another_computer_is_refused_before_it_is_saved", refused.status == 422
+                   and "PROVIDER_ENDPOINT_ON_ANOTHER_COMPUTER" in refused.text and "other-computer" not in listed and here.status == 200,
+                   http=refused.status, reply=refused.text[:300], the_same_on_this_computer=here.status)
 
 
 def commands(ctx: identity.Context, project_id: str) -> None:
@@ -171,7 +180,7 @@ def commands(ctx: identity.Context, project_id: str) -> None:
                    and placed and refused[0] == 2 and "PADOS_MACHINES_CONFIG_REQUIRED" in refused[1]
                    and "No machine is registered" in machines[1] and "CONNECTIVITY_NOT_OBSERVED" in after[1], records=records[1][:900])
     keys, person = pados("keys", "provider-key", "list"), pados("key_set", "provider-key", "set", "ENGINE_E2E_KEY", "--for", "https://api.example.com")
-    ctx.run.record("a_key_needs_a_person_at_the_terminal", person[0] == 1 and keys[0] == (0 if os.name == "nt" else 1),
+    ctx.run.record("a_key_needs_a_person_at_the_terminal", person[0] == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in person[1] and keys[0] == (0 if os.name == "nt" else 1),
                    reply=person[1][-200:])
 
 
