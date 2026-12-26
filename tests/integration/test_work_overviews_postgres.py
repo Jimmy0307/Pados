@@ -23,6 +23,7 @@ from pados.work_management import factory_view, http, routes, runs
 from pados.work_management.decisions import decision_queue
 from pados.work_management.recovery import recovery_items
 from pados.work_management.runs import list_runs
+from pados.work_management.today import day_of_person, today_view
 from tests.integration.test_rc2_approval_binding_postgres import session  # noqa: F401
 from tests.integration.test_work_management_postgres import Desk, desk  # noqa: F401
 from tests.work_management.test_factory_view import made
@@ -153,6 +154,31 @@ def test_a_shortened_list_of_factory_runs_is_said(desk: Desk, tmp_path: Path, mo
     assert recovery_items(desk.session, tmp_path)["truncated"] is False
     monkeypatch.setattr(factory_view, "RUNS_MAX", 0)
     assert recovery_items(desk.session, tmp_path)["truncated"] is True
+
+
+def test_a_shortened_decision_queue_is_said(desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run that waits for a person may be among those that were cut, so the page must not look complete."""
+    loop_id, _ = started(desk)
+    made(tmp_path, decisions=[])
+
+    def cut(factory: Path | None = None, project: str | None = desk.project_id) -> bool:
+        return bool(decision_queue(desk.session, factory, project)["truncated"])
+
+    assert cut() is False and cut(tmp_path, None) is False
+    with monkeypatch.context() as patch:
+        patch.setattr(factory_view, "RUNS_MAX", 0)
+        assert cut(tmp_path, None) is True
+    monkeypatch.setattr(runs, "RUNS_MAX", 1)
+    assert cut() is True
+    loop_service.cancel_loop(desk.session, loop_id)
+    assert cut() is False  # the running ones come first, so only ended ones were cut: nobody waits for them
+
+
+def test_today_says_when_running_work_was_cut(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    started(desk)
+    assert today_view(desk.session, None, day_of_person(None))["truncated"] is False
+    monkeypatch.setattr(runs, "RUNS_MAX", 1)
+    assert today_view(desk.session, None, day_of_person(None))["truncated"] is True
 
 
 # --- routes -----------------------------------------------------------------------------------------------------------
