@@ -4,7 +4,8 @@
 One interface with two backends:
 
 * POSIX: descriptor-bound ``dir_fd`` traversal with ``O_NOFOLLOW`` (the
-  original PADOS implementation, unchanged in behaviour).
+  original PADOS implementation). A file with a second name is refused, as on
+  Windows: that name can lie outside the root.
 * Windows: Win32 handle traversal. Every ancestor directory is held open
   without ``FILE_SHARE_DELETE`` so it cannot be renamed or replaced mid-
   operation; reparse points (symlinks, junctions, mount points) are rejected
@@ -110,9 +111,13 @@ if sys.platform != "win32":
                     raise SafeFSError("SAFE_FS_NOT_REGULAR_FILE") from exc
                 # Check the descriptor before wrapping it: a directory must fail closed
                 # as a confinement error, not surface as IsADirectoryError.
-                if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                opened = os.fstat(file_fd)
+                if not stat.S_ISREG(opened.st_mode):
                     os.close(file_fd)
                     raise SafeFSError("SAFE_FS_NOT_REGULAR_FILE")
+                if opened.st_nlink > 1:  # its other name can lie outside the root; 0 is a file that was just replaced
+                    os.close(file_fd)
+                    raise SafeFSError("SAFE_FS_HARD_LINK_REJECTED")
                 with os.fdopen(file_fd, "rb") as stream:
                     payload = stream.read(max_bytes + 1)
                 if len(payload) > max_bytes and not allow_truncate:
