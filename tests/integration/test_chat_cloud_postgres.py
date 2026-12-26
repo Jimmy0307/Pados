@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -24,7 +25,7 @@ from pados.runtime_plane.plan import CallPlan, Candidate, gateway_model_ref
 from pados.runtime_plane.spending import Limit
 from tests.compute_node.gateway_support import KEY_ENV, running_sim, sim_contract, sim_control, sim_key, sim_stats
 from tests.integration.test_chat_continuation_postgres import answered, go_on, started, use
-from tests.integration.test_chat_postgres import Planner, World, world
+from tests.integration.test_chat_postgres import Planner, World, _forget_origins, world
 from tests.runtime_plane.fake_runtime import FakeRuntime
 from tests.runtime_plane.plane_support import plan_for
 
@@ -268,3 +269,75 @@ def test_a_refusal_of_the_planner_is_shown_for_the_local_model(world: World, clo
     world.offer(local, cloud.plan)
     view = cloud.look(world.open())
     assert view["local"] == [{"model": "tiny:1b", "code": "MEASURED_INELIGIBLE"}] and len(view["offers"]) == 1
+
+
+# --- what may leave with the history --------------------------------------------------------------------------------
+def _reasons(message: dict[str, Any]) -> list[str]:
+    return [item["reason"] for item in message["context"]["omitted"]]
+
+
+def test_a_conversation_without_recorded_origins_stays_on_this_computer(world: World, cloud: Cloud,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rows from before the origins were stored: the first answer had no history and is known; the second one repeats
+    something that nobody can name any more, so it and all that follows do not go to a cloud."""
+    sent: list[str] = []
+    real = GatewayBackend.run
+
+    def listen(self: GatewayBackend, capability: Any, model: str, request: Any, **rest: Any) -> Any:
+        sent.append(json.dumps(request))
+        return real(self, capability, model, request, **rest)
+
+    monkeypatch.setattr(GatewayBackend, "run", listen)
+    with FakeRuntime(pieces=("first words",)) as runtime:
+        local = plan_for(runtime)
+        world.offer(local)
+        conversation = world.open()
+        world.finished(world.ask(conversation, "One?"))
+        runtime.pieces = ("second words",)
+        world.finished(world.ask(conversation, "Two?"))
+        _forget_origins(world, conversation)
+        runtime.pieces = ("third words",)
+        kept = world.finished(world.ask(conversation, "Three?"))  # a model on this computer still gets all of it
+        assert "second words" in json.dumps(runtime.requests[-1]["body"]) and _reasons(kept) == []
+        assert kept["context"]["origins_known"] is False  # and passes the doubt on
+    world.offer(cloud.plan)
+    asked = world.finished(world.ask(conversation, "Four?"))
+    assert "first words" in sent[0] and "second words" not in sent[0] and "third words" not in sent[0]
+    assert {"document": "conversation (2)", "reason": "HISTORY_ORIGINS_UNKNOWN"} in asked["context"]["omitted"]
+    assert asked["context"]["origins_known"] is True
+
+
+def test_an_old_summary_goes_to_no_cloud_and_a_new_one_does(world: World, cloud: Cloud) -> None:
+    with FakeRuntime() as runtime:
+        world.offer(plan_for(runtime))
+        made, _ = started(world, go_on(world, answered(world), model=False))
+        assert use(world, made, "Pump seven leaks.", "LAST_TURNS").status_code == 200
+    world.offer(cloud.plan)
+    assert cloud.look(made, "And now?")["offers"][0]["leaves"]["summary"] is True
+    _forget_origins(world, made)
+    assert cloud.look(made, "And now?")["offers"][0]["leaves"]["summary"] is False
+    assert _reasons(world.finished(world.ask(made, "And now?"))) == ["HISTORY_ORIGINS_UNKNOWN"]
+
+
+# --- between the approval and the call ------------------------------------------------------------------------------
+def test_a_price_that_rose_while_an_approved_question_waits_sends_nothing(world: World, cloud: Cloud) -> None:
+    waiting, go, reserve = threading.Event(), threading.Event(), world.service.book.reserve
+
+    @contextmanager
+    def queued(*args: Any) -> Iterator[Any]:
+        with reserve(*args) as place:
+            waiting.set()
+            go.wait(10)
+            yield place
+
+    world.service.book.reserve = queued  # type: ignore[method-assign, assignment]
+    world.offer(cloud.plan)
+    cloud.price("10")
+    conversation = world.open()
+    asked = cloud.approve(conversation, cloud.look(conversation)["offers"][0]["offer_id"])
+    assert asked.status_code == 200 and waiting.wait(10)
+    cloud.price("20")
+    go.set()
+    found = world.until(asked.json()["message"]["id"], "FAILED")
+    assert found["error_code"] == "CLOUD_OFFER_CHANGED" and cloud.calls() == 0 and found["usage"] is None
+    assert [row["code"] for row in cloud.audit("SPENDING_REFUSED")] == ["CLOUD_OFFER_CHANGED"]

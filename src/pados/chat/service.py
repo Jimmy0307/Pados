@@ -26,7 +26,7 @@ from pados.chat.cloud_offers import Build, CloudOffers
 from pados.chat.context import OFF, ContextSource, ProjectMarkdownSource
 from pados.chat.escalation import Approval, content_digest
 from pados.chat.generation import Generation, record_lost_call
-from pados.chat.history import Turn, sendable, turns_of
+from pados.chat.history import Turn, sendable, traceable, turns_of
 from pados.chat.key_like import is_key_like
 from pados.chat.knowledge_source import Knowledge, KnowledgeSource, ProjectSources
 from pados.chat.pictures import Attached, ChatPictures, ids_of
@@ -167,7 +167,8 @@ class ChatService:
         plan = self._plan({"provider_id": provider_id, "model_ref": model_ref}, project["id"], self._classification(project))
         try:
             return {"pictures": self.vision.check(plan, book=self.book, spending=self.spending, project_id=project["id"],
-                                                  used=self._record_check).view()}
+                                                  used=self._record_check,
+                                                  before_send=lambda: self._recheck(project["id"], plan)).view()}
         except CallFailed as exc:
             raise ChatRefused(exc.code, 502) from None
 
@@ -289,8 +290,9 @@ class ChatService:
 
         def build(chosen: CallPlan) -> Prompt:
             kept, held = sendable([*first, *turns], self.source, project_id, chosen.classification)
+            kept, unknown = traceable(kept) if chosen.bound is None else (kept, 0)
             return build_prompt(question=question, summary=kept[0] if first and kept else None,
-                                turns=kept[len(first):], held_turns=held, window=chosen.context_window,
+                                turns=kept[len(first):], held_turns=held, unknown_turns=unknown, window=chosen.context_window,
                                 max_output=chosen.max_output_tokens, project_id=project_id,
                                 mode=request.get("mode") or OFF, documents=tuple(request.get("documents") or ()),
                                 knowledge_documents=tuple(request.get("knowledge_documents") or ()),
@@ -326,7 +328,8 @@ class ChatService:
         generation = Generation(message_id, found["project_id"], plan, prompt, build,
                                 lambda failed: self.pictures.seeing(
                                     self._fallbacks(failed, found["project_id"], request), shown),
-                                self.sessions, self.book, self._still_permitted, self.spending)
+                                self.sessions, self.book, self._still_permitted, self.spending,
+                                approved=approval.cost if approval is not None else None)
         try:
             self._begin(generation, lambda: self._save(message_id, found["id"], client_key, request, question, question_id,
                                                        plan, prompt, approval, shown))
@@ -454,14 +457,26 @@ class ChatService:
 
     def _still_permitted(self, project_id: str, plan: CallPlan, prompt: Prompt) -> bool:
         """Asked again right before the text leaves: an answer can wait in the queue while a person raises the level of
-        the project or of a document, or removes the document."""
+        the project or of a document, or removes the document. What changed about the model has its own code."""
         try:
             with self.sessions() as session:
                 level = self._classification(self._project(session, project_id))
         except ChatRefused:
             return False
-        return plan.classification.permits(level) and all(
-            self.source.still_allowed(project_id, list(prompt.origins), plan.classification))
+        if not plan.classification.permits(level) or not all(
+                self.source.still_allowed(project_id, list(prompt.origins), plan.classification)):
+            return False
+        self._recheck(project_id, plan)
+        return True
+
+    def _recheck(self, project_id: str, plan: CallPlan) -> None:
+        """Raises ``CallFailed`` when the model may not be used any more."""
+        try:
+            self.planner.recheck(plan, project_id=project_id)
+        except ExecutionBindingRefused as exc:
+            raise CallFailed(exc.refusal.code) from None
+        except SetupError as exc:
+            raise CallFailed(exc.code) from None
 
     def _plan(self, request: dict[str, Any], project_id: str, level: DataClassification) -> CallPlan:
         try:

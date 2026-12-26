@@ -133,10 +133,12 @@ class VisionBook:
         return self.of(plan.provider, plan.model, plan.model_ref)
 
     def check(self, plan: CallPlan, *, book: ReservationBook, spending: SpendingGuard | None, project_id: str | None = None,
-              used: Callable[[UsageRecord], None] = lambda record: None) -> Sight:
+              used: Callable[[UsageRecord], None] = lambda record: None,
+              before_send: Callable[[], None] = lambda: None) -> Sight:
         """Ask the model for the digits of a new picture and keep the answer's result, never its text. Raises
         ``CallFailed`` when the model did not judge the picture, as with a wrong key, a rate limit or a server that is
-        down; then nothing is known and nothing is kept. ``used`` gets the usage of every request that was sent."""
+        down; then nothing is known and nothing is kept. ``used`` gets the usage of every request that was sent.
+        ``before_send`` may refuse each attempt by raising ``CallFailed``."""
         digits = probe.new_digits()
         question, picture = [{"role": "user", "content": probe.QUESTION}], probe.draw(digits)
         answer: list[str] = []
@@ -145,7 +147,7 @@ class VisionBook:
         try:
             result = run_call(plan, question, pictures=(picture,), book=book, cancel=CancelToken(), purpose=PURPOSE,
                               call_id=str(uuid4()), on_start=lambda: None, on_text=answer.append, spending=spending,
-                              on_sent=lambda: sent.append(time.monotonic()))
+                              on_sent=lambda: sent.append(time.monotonic()), before_send=before_send)
         except CallFailed as exc:
             code = exc.code
             if code not in _REFUSED_PICTURE:

@@ -101,7 +101,7 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
                          "schedule": row["schedule"]}}
 
 
-def _factory(root: Path | None) -> list[dict[str, Any]]:
+def _factory(found: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"id": f"factory:{run['id']}:{item['decision_id']}", "kind": "FACTORY", "where": "TERMINAL",
              "project_id": None, "project_name": run.get("repository"), "goal_id": None, "approval_id": None,
              "created_at": run["last_activity_at"], "title": item["question"], "commands": item["commands"],
@@ -109,7 +109,7 @@ def _factory(root: Path | None) -> list[dict[str, Any]]:
                           "branch": item["branch"], "started_from": run["started_from"],
                           "problem": next((task["problem"] for task in run["tasks"]
                                            if task["task_id"] == item["task_id"]), None)}}
-            for run in list_factory_runs(root)["runs"] for item in run["decisions"]]
+            for run in found["runs"] for item in run["decisions"]]
 
 
 def _recovery(item: dict[str, Any]) -> dict[str, Any]:
@@ -136,9 +136,10 @@ def decision_queue(session: Session, factory: Path | None, project_id: str | Non
     candidates = {row["approval_id"]: row for row in rows(session, _CANDIDATES, {})}
     approvals = rows(session, _APPROVALS, values)
     items = [_approval(row, candidates) for row in approvals]
-    if project_id is None:
-        items += _factory(factory)
-    items += [_recovery(item) for item in recovery_items(session, None, project_id)["items"]
+    factory_runs = list_factory_runs(factory if project_id is None else None)  # they belong to no PADOS project
+    items += _factory(factory_runs)
+    stopped = recovery_items(session, None, project_id)
+    items += [_recovery(item) for item in stopped["items"]
               if item["kind"] == "LOOP" and item["status"] in {"WAITING_HUMAN", "PAUSED", "FAILED_RECOVERABLE"}]
     drafts = waiting(rows(session, OPEN, {**values, "archived": ARCHIVED_PROJECT}))
     items += drafts
@@ -150,4 +151,5 @@ def decision_queue(session: Session, factory: Path | None, project_id: str | Non
     proposals = rows(session, _PROPOSALS, values)
     items += [_proposal(row) for row in proposals]
     return {"projection": "pados.work.decisions.v1", "authority": "PROJECTION_ONLY", "items": items,
-            "truncated": max(len(approvals), len(drafts), len(gates), len(proposals)) >= _LIMIT}
+            "truncated": max(len(approvals), len(drafts), len(gates), len(proposals)) >= _LIMIT
+            or bool(factory_runs["truncated"]) or stopped["open_left_out"]["loops"]}

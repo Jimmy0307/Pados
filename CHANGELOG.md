@@ -4,6 +4,27 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### What may go to a cloud model, checked at every attempt
+
+- **Fixed:** an answer that rested on a document only through an earlier answer did not record it. After a retry, content of a document
+  above the permitted level could reach a cloud model by way of the history. Every answer now records all documents behind it.
+- **Changed:** in a conversation from before this version, earlier answers whose documents are not known stay on this computer. The page says so.
+  A new conversation has no such limit.
+- **Fixed:** a connection that was switched off, or a price that rose, while a question waited or was about to be repeated did not stop it. Both are
+  read again before every attempt, and **Stop** ends the pause before a repeat.
+- **Fixed:** when an attempt was refused after another one may have arrived, the reserved amount of both was given back.
+- **Fixed:** **Add a cloud API** accepted addresses inside a private network. Such an address is refused, also when a name leads to one later
+  (`GATEWAY_ADDRESS_NOT_PUBLIC`). Connections made before keep working without this check; add them again to get it.
+- **Fixed:** free text from the headers of a gateway could reach receipts. Only numbers, times and known words are kept.
+- **Fixed:** the search before old document versions are removed followed links out of the stored results. It now stops and removes nothing.
+
+### Decisions, recovery and signing out
+
+- **Fixed:** the same approval with a reason, sent again after a lost answer, was refused instead of answered with the stored decision.
+- **Fixed:** **Decisions** and **Today** did not say when a waiting or running entry was left out of a long list.
+- **Fixed:** an approved request that nobody started was missing under recovery when it had waited more than 14 days for its approval.
+- **Fixed:** two sign-outs at the same moment were recorded as two, and the second one moved the time of the first.
+
 ### Where a local model runs, and its memory
 
 - **Fixed:** Exclusive Inference Mode could run a model on the processor while its check promised the graphics card, and said nothing. It now asks

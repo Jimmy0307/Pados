@@ -27,6 +27,8 @@ from pados.runtime_plane.image_generation import Wish
 
 if TYPE_CHECKING:
     from pados.chat.service import ChatService
+    from pados.enterprise.classification import DataClassification
+    from pados.providers.setup import ProviderSettings
     from pados.runtime_plane.plan import CallPlan
 
 UPLOAD, PROJECT_FILE, MODEL = "UPLOAD", "PROJECT_FILE", "MODEL"
@@ -127,6 +129,10 @@ class ChatPictures:
         return {"code": code, "makers": [{"provider_id": item.provider_id, "model": item.image_model,
                                           "name": item.display_name or item.provider_id} for item in found]}
 
+    def _maker(self, project_id: str, level: DataClassification, provider_id: str) -> tuple[ProviderSettings | None, str]:
+        found, code = image_generation.usable(self.service.settings, project_id, level)
+        return next((one for one in found if one.provider_id == provider_id), None), code or image_generation.NOT_FOR_PROJECT
+
     def make(self, conversation_id: str, provider_id: str, wish: Wish) -> dict[str, Any]:
         """Ask one of them. The result is kept like an attached picture and says which model made it from which words."""
         prompt = wish.prompt.strip()
@@ -136,12 +142,18 @@ class ChatPictures:
             conversation = self.service.conversation(session, conversation_id)
             level = self.service.level(session, conversation["project_id"])
             self._room(session, conversation["id"], 0)
-        found, code = image_generation.usable(self.service.settings, conversation["project_id"], level)
-        item = next((one for one in found if one.provider_id == provider_id), None)
+        item, code = self._maker(conversation["project_id"], level, provider_id)
         if item is None:
-            self.service.refuse(code or image_generation.NOT_FOR_PROJECT)
+            self.service.refuse(code)
+
+        def still_there() -> None:
+            now, changed = self._maker(conversation["project_id"], level, provider_id)
+            if now is None or now.endpoint != item.endpoint:
+                raise CallFailed(changed)
+
         try:
-            picture, raw = image_generation.make(item, replace(wish, prompt=prompt), book=self.service.book)
+            picture, raw = image_generation.make(item, replace(wish, prompt=prompt), book=self.service.book,
+                                                 before_send=still_there)
         except CallFailed as exc:
             self.service.refuse(exc.code, 502)
         received = Received(picture, hashlib.sha256(raw).hexdigest())

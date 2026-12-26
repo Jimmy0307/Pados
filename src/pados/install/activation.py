@@ -20,6 +20,7 @@ from pados.install.home import config_file
 
 RECORD = "activation.json"
 SCHEMA = "pados.install.activation.v1"
+OTHERS_PENDING = "_OTHERS_PENDING"  # a database that was not in the backup, and is still the one in use, needs a migration
 _LANE_SETTINGS = {"operational": ("db_name", "operational_database_name"), "corpus": ("corpus_database_name",),
                   "proof": ("product_database_name",)}
 
@@ -35,12 +36,16 @@ def _settings_of(settings: Settings, databases: dict[str, str]) -> Settings:
 
 
 def prepare(settings: Settings, databases: dict[str, str]) -> str:
-    """Bring an older copy up to this version. The copy is new, so nothing that was in use is migrated."""
-    copy = _settings_of(settings, databases)
+    """Bring an older copy up to this version. Only the restored databases are migrated: a backup can lack one, and then the
+    installation goes on with the one that it uses now. That one waits for ``pados update --migrate``, which saves it first."""
+    copy, restored = _settings_of(settings, databases), frozenset(databases)
     state = database.check(copy)
-    if state["status"] == "UPGRADE_REQUIRED":
-        return "MIGRATED" if database.upgrade(copy)["status"] == "CURRENT" else _refuse("RESTORED_COPY_NOT_MIGRATED")
-    return "CURRENT" if state["status"] == "CURRENT" else _refuse("RESTORED_COPY_NOT_USABLE")
+    if state["status"] not in {"CURRENT", "UPGRADE_REQUIRED"}:
+        return _refuse("RESTORED_COPY_NOT_USABLE")
+    behind = {lane["lane"] for lane in state["lanes"] if lane["state"] != database.LaneState.CURRENT.value}
+    if behind & restored and database.upgrade(copy, only=restored)["status"] != "CURRENT":
+        return _refuse("RESTORED_COPY_NOT_MIGRATED")
+    return ("MIGRATED" if behind & restored else "CURRENT") + (OTHERS_PENDING if behind - restored else "")
 
 
 def _refuse(code: str) -> str:

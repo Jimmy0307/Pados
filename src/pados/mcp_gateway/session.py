@@ -24,6 +24,7 @@ MAX_RESULT_BYTES = 256 * 1024
 _TOOL_FIELDS = ("name", "title", "description", "inputSchema", "outputSchema", "annotations")
 
 Ask = Callable[[str, Mapping[str, Any], float], dict[str, Any]]
+Allowed = Callable[[], None]  # raises when the call may not happen any more
 
 
 class Clock:
@@ -108,8 +109,10 @@ def tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return found
 
 
-def converse(ask: Ask, opened: Mapping[str, Any], work: Mapping[str, Any], clock: Clock) -> dict[str, Any]:
-    """``work`` names what to do: list the tools, or call one whose digest is still the approved one."""
+def converse(ask: Ask, opened: Mapping[str, Any], work: Mapping[str, Any], clock: Clock,
+             allowed: Allowed | None = None) -> dict[str, Any]:
+    """``work`` names what to do: list the tools, or call one whose digest is still the approved one. ``allowed`` is asked
+    last, right before the arguments leave: the server may have taken its time, and a person may have said no meanwhile."""
     facts = server_facts(opened)
     tools = list_tools(ask, clock)
     if work["operation"] == "DISCOVER":
@@ -119,5 +122,7 @@ def converse(ask: Ask, opened: Mapping[str, Any], work: Mapping[str, Any], clock
         raise McpError("MCP_TOOL_GONE")
     if tool_digest(tool) != work["tool_digest"]:
         raise McpError("MCP_TOOL_CHANGED")  # asked again right before the call: approval was for the old text
+    if allowed is not None:
+        allowed()
     answer = ask("tools/call", {"name": work["tool"], "arguments": work["arguments"]}, clock.left())
     return {"server": facts, "result": tool_result(answer)}

@@ -21,7 +21,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from node_support import ENDPOINT, auth, make_node, node_config, resolver
 
-from pados.compute_node.backends import BackendError, DeterministicBackend
+from pados.compute_node.backends import STOPPABLE_CALL, BackendError, DeterministicBackend
 from pados.compute_node.jobs import ExecuteRequest, NodeRejection
 from pados.compute_node.service import NodeRuntime, create_node_app
 
@@ -310,3 +310,69 @@ def test_real_http_concurrency_respects_the_bound(tmp_path):
         server.should_exit = True
         thread.join(WAIT)
         node.close()
+
+
+# A person's "stop" inside a batch, and one that is faster than the request ------------------------------------------
+@pytest.mark.parametrize("terminate", ["timeout", "cancel"])
+def test_a_batch_that_was_ended_starts_no_further_call(gated, terminate):
+    batch = _execute(gated, inputs=[{"text": "one"}, {"text": "two"}, {"text": "three"}]).json()
+    gated.wait_started()
+    if terminate == "timeout":
+        gated.jobs._expire(batch["job_id"])
+    else:
+        gated.jobs.cancel(batch["job_id"])
+    gated.backend.gate.set()
+    gated.wait_released()
+    assert not gated.backend.started.acquire(blocking=False)  # the second and the third input were never given to the model
+    assert gated.jobs.get(batch["job_id"])["state"] == {"timeout": "TIMED_OUT", "cancel": "CANCELLED"}[terminate]
+
+
+@pytest.mark.parametrize("terminate", ["timeout", "cancel"])
+def test_the_call_that_runs_is_told_that_its_job_was_ended(gated, monkeypatch, terminate):
+    tokens = []
+    monkeypatch.setattr(gated.backend, "run", _keeping_its_token(gated.backend.run, tokens))
+    job = _execute(gated).json()
+    gated.wait_started()
+    [token] = tokens
+    assert token is not None and not token.cancelled
+    gated.jobs._expire(job["job_id"]) if terminate == "timeout" else gated.jobs.cancel(job["job_id"])
+    assert token.cancelled
+
+
+def _keeping_its_token(run, tokens):
+    def kept(*args, **kwargs):
+        tokens.append(STOPPABLE_CALL.get())
+        return run(*args, **kwargs)
+    return kept
+
+
+def test_a_cancellation_that_arrives_before_the_request_is_admitted_counts(gated):
+    body, looking, go_on = _body(), threading.Event(), threading.Event()
+    models = gated.jobs._models
+
+    def slow():
+        looking.set()
+        assert go_on.wait(WAIT)
+        return models()
+
+    gated.jobs._models = slow
+    with ThreadPoolExecutor(1) as sender:
+        sent = sender.submit(gated.jobs.submit, ExecuteRequest(**body))
+        assert looking.wait(WAIT)
+        with pytest.raises(NodeRejection, match="JOB_NOT_FOUND"):  # what a home computer of any version takes for "it is over"
+            gated.jobs.cancel_request(body["request_id"])
+        go_on.set()
+        with pytest.raises(NodeRejection, match="REQUEST_CANCELLED"):
+            sent.result(WAIT)
+    with pytest.raises(NodeRejection, match="REQUEST_CANCELLED"):  # nor when the same request comes once more
+        gated.jobs.submit(ExecuteRequest(**body))
+    assert _load(gated.jobs) == (0, 0) and not gated.backend.started.acquire(blocking=False)
+    assert _execute(gated).status_code == 202  # another request is not touched
+
+
+def test_what_is_remembered_of_cancellations_is_bounded(gated, monkeypatch):
+    monkeypatch.setattr("pados.compute_node.jobs.MAX_JOBS_IN_MEMORY", 3)
+    for index in range(5):
+        with pytest.raises(NodeRejection, match="JOB_NOT_FOUND"):
+            gated.jobs.cancel_request(f"r-{index}")
+    assert list(gated.jobs._cancelled_early) == ["r-2", "r-3", "r-4"]

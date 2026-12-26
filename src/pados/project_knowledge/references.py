@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import time
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ SCAN_SECONDS: Final = 60
 _NAMES = r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{64})"
 _IN_FILES: Final = re.compile(_NAMES.encode())
 _DIGEST: Final = re.compile(r"[0-9a-f]{64}")
+_OPEN: Final = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 _BLOCK, _LONGEST = 4 * 1024 * 1024, 64
 _COLUMNS = """
 SELECT c.table_name, c.column_name, c.data_type = 'jsonb' FROM information_schema.columns c
@@ -148,20 +150,30 @@ def mentioned(session: Session, project: UUID, wanted: Collection[str]) -> InDat
 
 
 def _files(roots: Iterable[Path]) -> Iterator[tuple[Path, set[str]]]:
-    """Each file with the names that tell whose it is: the folder of its job, or its digest in the object store."""
+    """Each file with the names that tell whose it is: the folder of its job, or its digest in the object store. PADOS
+    puts no links there, so a link is not followed, and what it hides makes the search incomplete. A root may be one."""
     def unreadable(_: OSError) -> None:
         raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN")
 
     for root in roots:
         if root.is_dir():
-            for folder, _, names in os.walk(root, followlinks=False, onerror=unreadable):
+            for folder, inner, names in os.walk(root, followlinks=False, onerror=unreadable):
+                if any(Path(folder, name).is_symlink() or Path(folder, name).is_junction() for name in inner):
+                    raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN")
                 for path in (Path(folder, name) for name in names):
                     yield path, {path.relative_to(root).parts[0].lower(), path.name.lower()}
 
 
 def _blocks(path: Path) -> Iterator[bytes]:
-    """The file in blocks that overlap by one name, so that none is cut in two."""
-    with path.open("rb") as stream:
+    """The file in blocks that overlap by one name, so that none is cut in two. Only a plain file is opened, and only
+    the one that was looked at: a link, or a pipe that never ends, is not read."""
+    listed = path.lstat()
+    if not stat.S_ISREG(listed.st_mode):
+        raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN")
+    with os.fdopen(os.open(path, _OPEN), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino) != (listed.st_dev, listed.st_ino):
+            raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN")
         tail = b""
         while block := stream.read(_BLOCK):
             yield tail + block

@@ -53,6 +53,8 @@ WORDS: dict[str, dict[str, str]] = {
 }
 _REASONS = {
     "FOLDER_NOT_READABLE": ("無法讀取資料夾", "the folder cannot be read"), "FILE_IS_A_LINK": ("是連結", "it is a link"),
+    "FILE_HAS_A_SECOND_NAME": ("有第二個名稱（硬連結），可能是專案外的檔案；若屬於專案，請用它的複本取代",
+                               "it has a second name (a hard link), so it can be a file from outside the project; if it belongs here, replace it with a copy of itself"),
     "FOLDER_IS_A_LINK": ("是連結，不會跟隨", "the folder is a link, which is not followed"),
     "FILE_NOT_READABLE": ("無法讀取", "it cannot be read"), "FILE_TOO_LARGE": ("超過 1 MiB", "it is larger than 1 MiB"),
     "FILE_NOT_UTF8": ("不是 UTF-8 文字", "it is no UTF-8 text"), "FILE_NAME_NOT_USABLE": ("檔名無法使用", "its name cannot be used"),

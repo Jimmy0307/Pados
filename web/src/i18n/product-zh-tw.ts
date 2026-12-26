@@ -258,6 +258,7 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "providers.form.restricted": "RESTRICTED 資料絕不會送往閘道。",
   "providers.code.GATEWAY_NETWORK_UNREACHABLE": "無法連到閘道所在的網路。請確認 VPN 或私有網路是否已連線。",
   "providers.code.GATEWAY_DNS_FAILED": "無法解析閘道的主機名稱，可能是 VPN 的 DNS 無法使用。",
+  "providers.code.GATEWAY_ADDRESS_NOT_PUBLIC": "沒有送出任何內容：這個雲端服務的名稱指向私有網路內的位址。請檢查網址，以及是否有代理程式或 VPN 代為回應這個名稱。您自己的伺服器請以企業閘道或裝置的方式連接。",
   "providers.code.GATEWAY_TLS_FAILED": "安全連線失敗（憑證不受信任、已過期或主機不符）。",
   "providers.code.GATEWAY_AUTH_FAILED": "閘道拒絕了金鑰。請檢查所參照的金鑰與其權限。",
   "providers.code.GATEWAY_AUTH_NOT_CONFIGURED": "金鑰所指定的環境變數尚未在這台電腦上設定，也沒有以此名稱儲存的金鑰。也可在終端機儲存金鑰：pados provider-key set 名稱 --for 網址。",

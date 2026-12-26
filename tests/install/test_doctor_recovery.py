@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from pados.config import Settings
-from pados.install import doctor_recovery
+from pados.install import doctor_recovery, update_safety
 from pados.install.backup_errors import BackupError
 
 
@@ -63,6 +63,17 @@ def test_a_killed_restore_leaves_named_databases_and_readable_data(home: Path, m
     item = doctor_recovery.check_interrupted_restore(_settings(home), reachable=True)
     assert item["code"] == "RESTORE_INTERRUPTED" and item["details"]["databases"] == ["pados_new"]
     assert item["details"]["temporary"][0]["path"] == str(script.parent) and script.exists()
+
+
+def test_copies_of_an_undo_that_nobody_can_prove_are_named_only(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mine = home / "cache" / "undo-notes"
+    mine.mkdir(parents=True)
+    settings = _settings(home)
+    monkeypatch.setattr(update_safety, "_names", lambda _settings: {"other", f"{settings.operational_database_name}_undo20261227010000"})
+    item = doctor_recovery.check_undo_copies(home, settings, reachable=True)
+    assert (item["status"], item["code"]) == ("PASS", "UNDO_COPIES_NAMED") and item["details"]["folders"] == [str(mine)]
+    assert item["details"]["databases"] == [f"{settings.operational_database_name}_undo20261227010000"] and mine.is_dir()
+    assert doctor_recovery.check_undo_copies(home, settings, reachable=False)["code"] == "NO_UNDO_COPIES"
 
 
 def test_a_killed_backup_and_a_database_that_is_down(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

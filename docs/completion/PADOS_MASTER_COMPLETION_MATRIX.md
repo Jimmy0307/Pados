@@ -21,9 +21,9 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 | A | 53 | 0 | 1 | 1 | 4 | 59 |
 | B | 32 | 0 | 0 | 1 | 3 | 36 |
 | C | 38 | 1 | 0 | 5 | 14 | 58 |
-| D | 40 | 1 | 1 | 4 | 5 | 51 |
+| D | 41 | 0 | 1 | 4 | 5 | 51 |
 | S | 43 | 0 | 0 | 4 | 3 | 50 |
-| Total | 206 | 2 | 2 | 15 | 29 | 254 |
+| Total | 207 | 1 | 2 | 15 | 29 | 254 |
 
 ## A. Workspace and project management; G: pages and user experience
 
@@ -244,7 +244,7 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 | D-45 | Cross-device inference (exo or similar) | Owner's list; zero hits in docs and src | compute_node/node_setup.py:205 (--openai-url) | PADOS uses such a cluster as one device through its OpenAI-compatible address; the contract is tested with a stand-in, never with a real cluster. | pados node init --openai-url | tests/compute_node/test_shared_runtime_recipe.py | C | Try the recipe with a real exo cluster on several computers | - | EXTERNAL |
 | D-46 | Backup / restore | docs/operations/BACKUP_RESTORE.md | install/backup_encrypted.py:87; install/backup_crypto.py:90 | Encrypted set, check, restore into new databases | Operations page (list, check) | test_backup_sets.py; test_backup_crypto.py | C | None | - | DONE |
 | D-47 | Migration to another computer | BACKUP_RESTORE.md:66-75 | install/backup_cli.py:138; install/move_checklist.py:13 | The restored copy is taken into use and a list names what must be done again; pairings, keys and authorizations stay behind on purpose. | pados backup; pados restore --activate | tests/install/test_activation.py | C | - | - | DONE |
-| D-48 | Portable workspace | README.md:3 and ARCHITECTURE.md:3, as identity only | packages/installer/build_installer.py:186; packages/installer/launcher/record.c | The ZIP runs without a setup, but its data lies in %LOCALAPPDATA%\PADOS, so the folder cannot be carried to another computer; only PADOS_HOME or backup and restore do that. | PADOS-<version>-windows-x64.zip, PADOS.exe | packages/installer/acceptance/run.py (portable ZIP) | C | A portable mode that keeps the data beside the program, with a lock and a path that may change (part of it on branch inc3/installer, not merged yet) | M | PARTIAL |
+| D-48 | Portable workspace | README.md:3 and ARCHITECTURE.md:3, as identity only | install/data_place.py; install/carried_data.py; install/moved_home.py; packages/installer/build_installer.py | A folder PADOS-Data beside the program holds the data and may get another path; keys stay in the key store of each computer and are entered again there. Not tried on a real USB disk or on a second computer. | PADOS-<version>-windows-x64.zip, folder PADOS-Data beside PADOS.exe | tests/install/test_carried_*.py; tests/install/test_moved_home.py; packages/installer/acceptance/run.py (portable ZIP) | C | - | - | DONE |
 | D-49 | Mac as device | ROADMAP.md:95; MAC_MINI_DEPLOYMENT_PROFILE.md (hardware pending) | packages/runtime-darwin-arm64/package.json:4 | Not built | None | - | C | Needs a Mac | - | EXTERNAL |
 | D-50 | Embedding provider setting | found by the audit of 2026-12-24 | providers/discovery.py:120 | The setting without effect is gone; the runtime list shows the installed embedding model. | Models and resources pages, pados doctor | tests/project_knowledge/test_embedding_entry.py | T | - | - | DONE |
 | D-51 | Second inference bridge | found by the audit of 2026-12-24 | capability/inference.py:143; packs/local_inference/adapter.py:37 | Still nothing calls it; docs/architecture/UNREACHED_MODULES.md on the branch lists it as not reached and a test keeps that list true. | none | tests/capability/test_unreached_modules.py | C | Owner decides together with D-10: keep the unused document pipeline or remove it (part of it on branch inc5/engine, not merged yet) | S | OPEN |

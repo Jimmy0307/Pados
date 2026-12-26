@@ -18,7 +18,7 @@ from pados.capability_loop.mcp_stdio import McpError
 from pados.extensions.store import ExtensionError
 from pados.mcp_gateway.containment import named_values
 from pados.mcp_gateway.model import McpServerEntry
-from pados.mcp_gateway.session import CLIENT_INFO, SUPPORTED_VERSIONS, Clock, converse
+from pados.mcp_gateway.session import CLIENT_INFO, SUPPORTED_VERSIONS, Allowed, Clock, converse
 
 MAX_BODY_BYTES = 4 * 1024 * 1024
 _MAX_SESSION_ID = 512
@@ -121,7 +121,8 @@ def _message(raw: bytes) -> dict[str, Any]:
     return found
 
 
-def converse_http(entry: McpServerEntry, work: Mapping[str, Any], timeout_seconds: float) -> dict[str, Any]:
+def converse_http(entry: McpServerEntry, work: Mapping[str, Any], timeout_seconds: float,
+                  allowed: Allowed | None = None) -> dict[str, Any]:
     if entry.url is None:  # pragma: no cover - the caller chooses by transport
         raise ExtensionError("MCP_SERVER_INVALID")
     token = named_values((entry.auth_env,))[entry.auth_env] if entry.auth_env else None
@@ -131,6 +132,6 @@ def converse_http(entry: McpServerEntry, work: Mapping[str, Any], timeout_second
     try:
         with _client(timeout_seconds) as client:
             session = HttpSession(client, entry.url, token, clock)
-            return converse(session.ask, session.open(), work, clock)
+            return converse(session.ask, session.open(), work, clock, allowed)
     except McpError as exc:
         raise ExtensionError(exc.code) from None

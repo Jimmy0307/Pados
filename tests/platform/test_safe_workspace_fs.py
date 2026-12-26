@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from pados.execution.context import ProjectContextLoader
 from pados.execution.handoff import task_envelope
 from pados.execution.receipts import artifact_handoff, verify_handoff_files
 from pados.execution.safe_fs import SafeFSError, workspace_fs
@@ -240,3 +241,24 @@ def test_windows_path_helpers_are_platform_independent() -> None:
     assert windows_final_path("\\\\?\\C:\\work\\a.txt") == "C:\\work\\a.txt"
     assert windows_final_path("\\\\?\\UNC\\server\\share\\a.txt") is None
     assert windows_final_path("\\\\.\\pipe\\x") is None
+
+
+@posix_only
+def test_posix_hard_link_alias_is_rejected_and_only_that_file(layout: tuple[Path, Path]) -> None:
+    root, outside = layout
+    os.link(outside / "secret.txt", root / "hard.txt")
+    fs = workspace_fs(root)
+    with pytest.raises(SafeFSError, match="HARD_LINK"):
+        fs.read_file("hard.txt")
+    assert not fs.is_regular_file("hard.txt") and fs.read_file("a.txt") == b"inside"
+    fs.write_file("hard.txt", b"new")  # a new file takes the name; the other file keeps its content
+    assert fs.read_file("hard.txt") == b"new" and (outside / "secret.txt").read_bytes() == b"outside"
+
+
+def test_instructions_behind_a_hard_link_are_named_and_left_out(layout: tuple[Path, Path]) -> None:
+    root, outside = layout
+    os.link(outside / "secret.txt", root / "AGENTS.md")
+    (root / "README.md").write_bytes(b"read me")
+    found = ProjectContextLoader(root).load(scope_id="p-1", semantic={"scope_version": 1})
+    assert [item.path for item in found.sources if item.kind == "repository"] == ["README.md"]
+    assert found.warnings[-1] == "AGENTS.md:unreadable_or_symlink" and "outside" not in str(found)

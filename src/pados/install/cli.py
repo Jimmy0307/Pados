@@ -222,7 +222,7 @@ def cmd_control_token(args: argparse.Namespace) -> int:
 
 
 def cmd_storage(args: argparse.Namespace) -> int:
-    from pados.install.backup_errors import BackupError
+    from pados.install.backup_errors import KEY_MESSAGES, BackupError
     from pados.operations import backup_sets, storage_cleanup
 
     settings = _bootstrapped(args)[1]
@@ -234,7 +234,8 @@ def cmd_storage(args: argparse.Namespace) -> int:
             result = (backup_sets.apply_move(settings, args.name, plan_hash=args.confirm) if args.confirm
                       else backup_sets.plan_move(settings, args.name))
     except (BackupError, storage_cleanup.CleanupRefused) as exc:
-        raise InstallCommandError(exc.code, "Nothing was deleted; see docs/operations/OPERATIONS_GUIDE.md.") from None
+        said = KEY_MESSAGES.get(exc.code, "see docs/operations/OPERATIONS_GUIDE.md.")
+        raise InstallCommandError(exc.code, f"Nothing was deleted; {said}") from None
     _emit({"ok": True, **result})
     return 0
 

@@ -20,6 +20,10 @@ from pados.install.move_checklist import checklist
 __all__ = ["BACKUP_FAILED", "RESTORE_FAILED", "BackupError", "add_arguments", "message", "run_backup", "run_restore"]
 BACKUP_FAILED = "The backup was not completed."
 RESTORE_FAILED = "The backup was not restored; existing data was not changed."
+_NEXT = "Start PADOS: pados up. To go back to what was used before: pados restore --switch-back"
+_NEXT_OTHERS = ("The backup did not hold every database. The one that was missing is still the one that you used before; it is older than this "
+                "version and was not changed. Bring it up to date first (this saves it before): pados update --migrate / "
+                "有一個資料庫不在備份中，所以仍使用原本的那一個。它比這個版本舊，而且沒有被更動。請先更新它（更新前會自動備份）：pados update --migrate\n")
 _ANSWER_SECONDS = 5.0
 _ANSWER_BYTES = 64 * 1024
 SettingsOf = Callable[[argparse.Namespace], Settings]
@@ -151,4 +155,4 @@ def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, 
     schema = activation.prepare(settings, result["databases"])
     return {**result, **activation.activate(home, result["settings"]), "schema": schema,
             "checklist": checklist(read_config(config_file(home))),
-            "next": "Start PADOS: pados up. To go back to what was used before: pados restore --switch-back"}
+            "next": (_NEXT_OTHERS if schema.endswith(activation.OTHERS_PENDING) else "") + _NEXT}

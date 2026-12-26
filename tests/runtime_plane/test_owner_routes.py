@@ -40,6 +40,7 @@ def test_the_template_writes_a_valid_contract_and_a_provider_that_is_off(world: 
     assert item is not None and item.contract_path is not None and item.max_classification.value == "PUBLIC"
     contract = load_gateway_contract(item.contract_path)
     assert contract.auth.auth_ref == "secretref://env/ACME_API_KEY" and contract.base_url == "https://api.example.com/v1"
+    assert contract.public_only is True
     assert contract.chat.request_template == {"model": "{{model}}", "messages": "{{messages}}",
                                               "max_completion_tokens": "{{max_output_tokens}}"}
     assert make(world).json()["detail"] == "PROVIDER_ID_IN_USE"
@@ -49,6 +50,9 @@ def test_the_template_writes_a_valid_contract_and_a_provider_that_is_off(world: 
     ({"auth_env": "sk-" + "a1B2" * 12}, "PROVIDER_AUTH_ENV_NAME_INVALID"),
     ({"base_url": "http://api.example.com/v1"}, "PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS"),
     ({"base_url": "https://127.0.0.1/v1"}, "PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS"),
+    ({"base_url": "https://192.168.1.10/v1"}, "PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS"),
+    ({"base_url": "https://169.254.169.254/v1"}, "PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS"),
+    ({"base_url": "https://[::ffff:10.0.0.5]/v1"}, "PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS"),
     ({"base_url": "https://user:pw@api.example.com/v1"}, "PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS"),
     ({"max_classification": "CONFIDENTIAL"}, "PROVIDER_CLOUD_CLASSIFICATION_TOO_HIGH"),
     ({"auth_env": "PADOS_CONTROL_API_TOKEN_HASH"}, "GATEWAY_AUTH_REFERENCE_RESERVED"),

@@ -165,6 +165,61 @@ def test_a_way_back_that_is_killed_anywhere_is_completed(old: Settings) -> None:
     assert update_safety.recover(old, home, None)["status"] == "NOTHING_TO_RECOVER"
 
 
+def test_a_database_of_a_person_with_such_a_name_is_never_dropped(old: Settings) -> None:
+    """`pados restore --suffix undo20261227010000` is allowed: only the record of an undo says what that undo made."""
+    home = Path(os.environ["PADOS_HOME"])
+    saved = Path(update_safety.save(old, home, "1")["path"])
+    result = backup.restore(old, saved, suffix="undo20261227010000", files_to=home / "data" / f"mine-{old.db_name}")
+    mine = str(result["databases"]["operational"])
+    notes = home / "cache" / "undo-notes" / "only-copy.txt"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("mine", encoding="utf-8")
+    engine = create_engine(old.model_copy(update={"db_name": mine}).database_url)
+    with engine.connect() as connection:
+        assert update_safety.recover(old, home, None) == {"status": "NOTHING_TO_RECOVER"}
+        _killed("copy", saved)  # and an undo that was killed takes only its own copies with it
+        assert update_safety.recover(old, home, saved)["status"] == "UNDONE"
+        assert connection.exec_driver_sql("SELECT name FROM projects").scalars().all() == [KNOWN]
+    engine.dispose()
+    assert notes.read_text(encoding="utf-8") == "mine"
+    ours = {name for name in update_safety._names(old) if name.startswith(old.db_name) and "_undo" in name}
+    assert ours == set(result["databases"].values())
+    assert update_safety.undo_copies(old, home) == {"databases": sorted(ours), "folders": [str(notes.parent)]}
+    assert not (home / update_safety.UNDO).exists()
+
+
+def test_the_record_is_written_before_the_first_copy_and_only_for_free_names(old: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = Path(os.environ["PADOS_HOME"])
+    saved = Path(update_safety.save(old, home, "1")["path"])
+    monkeypatch.setattr(update_safety, "_stamp", lambda: "20261227020000")
+    taken = backup_targets.restored_name(old.corpus_database_name, "undo20261227020000")
+    backup_targets.query(old, "postgres", f'CREATE DATABASE "{taken}"')
+    with pytest.raises(BackupError, match="RESTORE_DATABASE_EXISTS"):
+        update_safety.undo(old, home, saved)
+    update_safety.recover(old, home, None)
+    assert taken in update_safety._names(old) and not (home / update_safety.UNDO).exists()
+    seen: list[list[str]] = []
+
+    def stops(*_: object, **__: object) -> None:
+        seen.append(json.loads((home / update_safety.UNDO).read_text(encoding="utf-8"))["databases"])
+        raise BackupError("STOPPED")
+
+    backup_targets.query(old, "postgres", f'DROP DATABASE "{taken}"')
+    monkeypatch.setattr(backup_targets, "new_targets", stops)
+    with pytest.raises(BackupError, match="STOPPED"):
+        update_safety.undo(old, home, saved)
+    assert seen == [sorted(f"{lane.database}_undo20261227020000" for lane in database.managed_lanes(old))]
+
+
+def test_a_damaged_record_drops_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ensure_layout(tmp_path)
+    monkeypatch.setattr(backup_targets, "query", lambda *_, **__: pytest.fail("nothing may be asked or dropped"))
+    for text in ("{", "[]", '{"schema": "x"}', json.dumps({"schema": update_safety.UNDO_SCHEMA, "databases": ["pados"], "folders": ["../data"]})):
+        (tmp_path / update_safety.UNDO).write_text(text, encoding="utf-8")
+        update_safety._drop_leftovers(Settings(_env_file=None), tmp_path)
+        assert (tmp_path / update_safety.UNDO).exists()
+
+
 def test_a_missing_database_in_an_exchange_is_an_error_and_never_made_up(old: Settings) -> None:
     home = Path(os.environ["PADOS_HOME"])
     record = {"schema": update_safety.EXCHANGE_SCHEMA, "backup": "x", "steps": [["pados_gone", "pados_gone_later1"]]}
@@ -243,6 +298,18 @@ def test_a_restored_copy_is_put_to_use_and_exchanged_back(old: Settings) -> None
     assert config_edit.read_config(config_file(home)) == before
     activation.switch_back(home)  # and forward again
     assert config_edit.read_config(config_file(home)) == now
+
+
+def test_a_database_that_is_not_in_the_backup_is_not_migrated(old: Settings) -> None:
+    """The backup before an update leaves out a database without a schema. It stays the one in use, so nobody may change it."""
+    saved = Path(update_safety.save(old, Path(os.environ["PADOS_HOME"]), "1")["path"])
+    copies = backup.restore(old, saved, suffix="copy1", files_to=Path(os.environ["PADOS_HOME"]) / "data" / f"copy-{old.db_name}")["databases"]
+    assert set(copies) == {"operational", "corpus"} and _states(old)[2] == "UNINITIALIZED"
+    assert activation.prepare(old, copies) == "MIGRATED" + activation.OTHERS_PENDING
+    assert _states(old) == ["UPGRADE_AVAILABLE", "UPGRADE_AVAILABLE", "UNINITIALIZED"]
+    copy = activation._settings_of(old, copies)
+    assert _states(copy) == ["CURRENT", "CURRENT", "UNINITIALIZED"]
+    assert activation.prepare(old, copies) == "CURRENT" + activation.OTHERS_PENDING
 
 
 def test_the_way_to_the_original_data_outlives_a_second_restore(tmp_path: Path) -> None:

@@ -2,19 +2,20 @@
 """The files of a project a language server may see: source files of its language, read once, and what was left out.
 
 Nothing else is ever copied: no settings of the project (they can name programs and plugins), no ``.git``, no installed packages,
-nothing behind a link, and no file with text shaped like a key.
+nothing behind a link, no file with a second name (it can be one from outside), and no file with text shaped like a key.
 """
 from __future__ import annotations
 
 import hashlib
 import os
-import stat
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
 from pados.dev_factory.tree import is_link, safe_path, secret_shaped
+from pados.packs.files.errors import ReadError
+from pados.packs.files.plain_file import plain_bytes
 from pados.packs.files.python_outline import SKIP_DIRS
 from pados.packs.language_servers.protocol import lines_of
 from pados.work_kinds.contract import ToolRefused
@@ -85,7 +86,7 @@ class _Reader:
 
     def _take(self, path: Path) -> None:
         name = self._name(path)
-        data, problem = _content(path)
+        data, problem = _content(self.root, path)
         problem = problem or ("FILE_NAME_NOT_USABLE" if not safe_path(name) else _unusable(data))
         if problem:
             self.left_out.append((name, problem))
@@ -97,21 +98,11 @@ class _Reader:
         self.files[name] = SourceFile(name, data)
 
 
-def _content(path: Path) -> tuple[bytes, str | None]:
-    """The bytes of a plain file. What is opened must be what was looked at, so a link put there in between is not followed."""
+def _content(root: Path, path: Path) -> tuple[bytes, str | None]:
     try:
-        seen = os.lstat(path)
-        if is_link(path):
-            return b"", "FILE_IS_A_LINK"
-        if not stat.S_ISREG(seen.st_mode):
-            return b"", "FILE_NOT_READABLE"
-        with open(path, "rb") as stream:
-            opened = os.fstat(stream.fileno())
-            if (opened.st_dev, opened.st_ino) != (seen.st_dev, seen.st_ino):
-                return b"", "FILE_IS_A_LINK"
-            data = stream.read(FILE_MAX + 1)
-    except OSError:
-        return b"", "FILE_NOT_READABLE"
+        data = plain_bytes(root, path, FILE_MAX)
+    except ReadError as exc:
+        return b"", exc.code
     return (b"", "FILE_TOO_LARGE") if len(data) > FILE_MAX else (data, None)
 
 
@@ -127,6 +118,8 @@ def _unusable(data: bytes) -> str | None:
 
 def read_project(root: Path, endings: Collection[str]) -> Project:
     found = _Reader(root, endings).read()
+    if not found.files and found.left_out:
+        raise ToolRefused("CODE_FILES_NOT_USABLE", found.left_out[0][0])
     if not found.files:
         raise ToolRefused("CODE_FILES_NOT_FOUND", ", ".join(sorted(endings)))
     return found

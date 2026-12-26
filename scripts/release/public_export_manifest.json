@@ -267,6 +267,20 @@
       "reason": "Synthetic key-shaped value that the test expects to be refused as the name of a key"
     },
     {
+      "path": "tests/compute_node/test_public_only_gateway.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private addresses that the test expects to be refused as not public"
+    },
+    {
+      "path": "tests/runtime_plane/test_gateway_call_rules.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "Synthetic address at example.test that the test expects to be kept out of receipts"
+    },
+    {
       "path": "tests/exclusive_inference/test_exclusive_inference.py",
       "rules": [
         "private_ipv4"
@@ -616,9 +630,10 @@
     {
       "path": "tests/runtime_plane/test_owner_routes.py",
       "rules": [
-        "email"
+        "email",
+        "private_ipv4"
       ],
-      "reason": "Synthetic address with a user name that the test expects to be refused"
+      "reason": "Synthetic address with a user name, and private addresses, that the test expects to be refused"
     },
     {
       "path": "tests/security/test_node_key_separation.py",

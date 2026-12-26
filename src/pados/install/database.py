@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -188,11 +189,12 @@ def driver_error() -> str | None:
     return None
 
 
-def check(settings: Settings) -> dict[str, Any]:
+def check(settings: Settings, *, only: Collection[str] | None = None) -> dict[str, Any]:
+    """``only``: the names of the lanes to look at; without it all of them."""
     error = driver_error() or target_error(settings)
     if error:
         return {"status": "BLOCKED", "error": error, "lanes": []}
-    statuses = [lane_status(settings, lane) for lane in managed_lanes(settings)]
+    statuses = [lane_status(settings, lane) for lane in managed_lanes(settings) if only is None or lane.name in only]
     lanes = [item.as_dict() for item in statuses]
     missing = _vector_problem(settings, statuses)
     if missing:
@@ -267,9 +269,10 @@ def _upgrade_lane(lane: Lane, base: Path) -> subprocess.CompletedProcess[str]:
     return completed
 
 
-def upgrade(settings: Settings, *, root: Path | None = None) -> dict[str, Any]:
-    """Upgrade managed lanes that are UNINITIALIZED or UPGRADE_AVAILABLE to their exact target revision."""
-    before = check(settings)
+def upgrade(settings: Settings, *, root: Path | None = None, only: Collection[str] | None = None) -> dict[str, Any]:
+    """Upgrade managed lanes that are UNINITIALIZED or UPGRADE_AVAILABLE to their exact target revision. ``only`` as in ``check``."""
+    look = check if only is None else partial(check, only=only)
+    before = look(settings)
     if before["status"] == "BLOCKED":
         return {"status": "BLOCKED", "before": before, "applied": []}
     base = root or app_root()
@@ -277,14 +280,14 @@ def upgrade(settings: Settings, *, root: Path | None = None) -> dict[str, Any]:
     states = {lane["lane"]: lane["state"] for lane in before["lanes"]}
     behind = {LaneState.UNINITIALIZED.value, LaneState.UPGRADE_AVAILABLE.value}
     for lane in managed_lanes(settings):
-        if states[lane.name] not in behind:
+        if states.get(lane.name) not in behind:
             continue
         completed = _upgrade_lane(lane, base)
         applied.append({"lane": lane.name, "target_revision": lane.target_revision, "exit_code": completed.returncode})
         if completed.returncode != 0:
             # Report where every lane is now, so an operator can see which lanes moved before the failure (INST-4).
             return {"status": "FAILED", "before": before, "applied": applied,
-                    "partial": any(item["exit_code"] == 0 for item in applied), "after": check(settings),
+                    "partial": any(item["exit_code"] == 0 for item in applied), "after": look(settings),
                     "detail": completed.stderr.strip().splitlines()[-1:] if completed.stderr else []}
-    after = check(settings)
+    after = look(settings)
     return {"status": after["status"], "before": before, "applied": applied, "after": after}

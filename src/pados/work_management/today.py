@@ -168,7 +168,8 @@ def today_view(session: Session, factory: Path | None, today: date) -> dict[str,
             "conflicts": portfolio.date_conflicts(work, names, today),
             "counts": {name: len(found) for name, found in sections.items()},
             **{name: found[:LIST_MAX] for name, found in sections.items()}, "suggested": suggested[:SUGGESTED_MAX],
-            "goals": _progress(work, names, today), "truncated": len(open_goals) > GOALS_MAX or len(open_goals) + len(reached) > COUNTED_MAX or bool(queue["truncated"])}
+            "goals": _progress(work, names, today), "truncated": len(open_goals) > GOALS_MAX or len(open_goals) + len(reached) > COUNTED_MAX or bool(queue["truncated"])
+            or any(runs["open_left_out"].values())}
 
 
 def _accepted(session: Session) -> list[dict[str, Any]]:

@@ -45,6 +45,10 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
     "BACKUP_PATH_NOT_SUPPORTED": "PostgreSQL cannot read the name of the folder for temporary files. Set TEMP to a folder with "
                                  "plain letters and try again.",
     "BACKUP_BUSY": "Another program changes or moves this backup now. Try again when it is done.",
+    "COLD_STORAGE_NAMES_COLLIDE": "The disk for cold storage cannot keep every name of this backup, for example two names that differ "
+                                  "only in capital letters. Nothing was moved. Use a disk with another file system, or an encrypted "
+                                  "backup, which is one file. / 冷儲存磁碟無法保留這份備份的所有檔名，例如只有大小寫不同的兩個檔名。"
+                                  "沒有移動任何資料。請改用其他檔案系統的磁碟，或使用加密備份（只有一個檔案）。",
     "RESTORED_COPY_NOT_USABLE": "The copy was restored but this PADOS cannot use it: it was made by a newer version. PADOS goes on "
                                 "using what it used before. Install the newer version first.",
     "RESTORED_COPY_NOT_MIGRATED": "The copy was restored but could not be brought up to this version. PADOS goes on using what it "

@@ -247,9 +247,10 @@ class IdentityService:
         with self.store.locked():
             state = self.store.load()
             record = state.sessions.get(active.key)
-            if record is not None:
-                self.store.save(state.model_copy(update={
-                    "sessions": {**state.sessions, active.key: _revoke_session(record, self.clock())}}))
+            if record is None or record.revoked_at is not None:  # another request was first, and recorded the end
+                return
+            self.store.save(state.model_copy(update={
+                "sessions": {**state.sessions, active.key: _revoke_session(record, self.clock())}}))
         _log().info("identity.session.revoked", device_id=active.device.device_id, reason="LOGOUT")
         self.audit.ended(AuditEvent(EventType.SESSION_REVOKED, reason="LOGOUT", device_id=active.device.device_id,
                                     session_ref=session_ref(active.key)))

@@ -29,9 +29,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from pados.compute_node.artifacts import ArtifactStore
-from pados.compute_node.backends import BackendError, InferenceBackend
+from pados.compute_node.backends import STOPPABLE_CALL, BackendError, BackendOutput, InferenceBackend
 from pados.compute_node.identity import record_mac
 from pados.compute_node.journal import JobJournal, JournalEntry, request_sha256
+from pados.compute_node.line_stream import CancelToken
 from pados.compute_node.manifest import (
     NODE_RUNTIME_VERSION,
     ModelAvailability,
@@ -114,6 +115,7 @@ class Job:
     error_detail: dict[str, Any] = field(default_factory=dict)  # bounded counters/labels only (BackendError.detail)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     runtime: dict[str, Any] = field(default_factory=dict)
+    stop: CancelToken = field(default_factory=CancelToken)  # hangs up on the model when the job ends before its call
 
 
 class JobManager:
@@ -136,6 +138,9 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._by_request: dict[str, str] = {}
         self._answer_gone: set[str] = set()
+        # Requests that were cancelled before they were admitted: the order to stop can overtake the request. In the order
+        # they came, bounded. A restart ends every request that was still on its way, so this need not outlive one.
+        self._cancelled_early: dict[str, None] = {}
         self._journal = journal
         # Jobs of an earlier run of this node, by request id: their final records, without the request text.
         self._earlier: dict[str, JournalEntry] = {} if journal is None else {
@@ -243,7 +248,10 @@ class JobManager:
         return self._record(job)
 
     def _answered_unlocked(self, request: ExecuteRequest) -> dict[str, Any] | None:
-        """The record of the job this request id already has, from this run of the node or an earlier one."""
+        """The record of the job this request id already has, from this run of the node or an earlier one. A request that was
+        cancelled before it got here is refused: the home computer was told that it is over."""
+        if request.request_id in self._cancelled_early:
+            raise NodeRejection("REQUEST_CANCELLED", 409)
         replay = self._replay_unlocked(request)
         if replay is not None:
             return self._record(replay)
@@ -320,13 +328,7 @@ class JobManager:
         started = time.monotonic()
         try:
             backend = self.backends[job.model.backend]
-            # ``execution`` is passed only when bound, so a backend without measured-configuration support keeps
-            # working for unbound jobs and fails (closed) for bound ones.
-            bound: dict[str, Any] = {} if job.request.execution is None else {"execution": job.request.execution}
-            outputs = [backend.run(job.request.capability, job.model.backend_model, item,
-                                   max_output_tokens=job.request.output_budget or self.limits.max_output_tokens,
-                                   timeout_seconds=timeout, **bound, **_gateway_call(backend, job.request, index))
-                       for index, item in enumerate(job.request.inputs)]
+            outputs = self._outputs(job, backend, timeout)
         except BackendError as exc:
             self._finish(job_id, JobState.FAILED, error=exc.code, detail=exc.detail)
             return
@@ -340,6 +342,8 @@ class JobManager:
             return
         finally:
             timer.cancel()
+        if outputs is None:
+            return  # cancelled or timed out between two inputs
         elapsed = round((time.monotonic() - started) * 1000, 3)
         if len(outputs) == 1:
             payload = outputs[0].content.encode("utf-8")
@@ -360,6 +364,26 @@ class JobManager:
             job.finished_at = _now()
             self._remember_end(job)
 
+    def _outputs(self, job: Job, backend: InferenceBackend, timeout: float) -> list[BackendOutput] | None:
+        """One call per input. None when the job was ended meanwhile: no further input is given to the model then."""
+        # ``execution`` is passed only when bound, so a backend without measured-configuration support keeps
+        # working for unbound jobs and fails (closed) for bound ones.
+        bound: dict[str, Any] = {} if job.request.execution is None else {"execution": job.request.execution}
+        outputs: list[BackendOutput] = []
+        told = STOPPABLE_CALL.set(job.stop)
+        try:
+            for index, item in enumerate(job.request.inputs):
+                with self._lock:
+                    if job.state is not JobState.RUNNING:
+                        return None
+                outputs.append(backend.run(
+                    job.request.capability, job.model.backend_model, item,
+                    max_output_tokens=job.request.output_budget or self.limits.max_output_tokens,
+                    timeout_seconds=timeout, **bound, **_gateway_call(backend, job.request, index)))
+        finally:
+            STOPPABLE_CALL.reset(told)
+        return outputs
+
     def _expire(self, job_id: str) -> None:
         self._finish(job_id, JobState.TIMED_OUT, error="JOB_TIMEOUT")
 
@@ -373,6 +397,7 @@ class JobManager:
             job.error_code = error
             job.error_detail = dict(detail or {})
             job.finished_at = _now()
+            job.stop.cancel()
             self._remember_end(job)
 
     def _earlier_record(self, job_id: str) -> dict[str, Any]:
@@ -398,8 +423,12 @@ class JobManager:
         with self._lock:
             job_id = self._by_request.get(request_id)
             earlier = self._earlier.get(request_id)
-        if job_id is None and earlier is None:
-            raise NodeRejection("JOB_NOT_FOUND", 404)
+            if job_id is None and earlier is None:
+                # The answer stays the one that home computers of every version take for "it is over"; this makes it true.
+                self._cancelled_early[request_id] = None
+                if len(self._cancelled_early) > MAX_JOBS_IN_MEMORY:
+                    self._cancelled_early.pop(next(iter(self._cancelled_early)))
+                raise NodeRejection("JOB_NOT_FOUND", 404)
         return self.cancel(job_id if job_id is not None else earlier.job_id if earlier is not None else "")
 
     def get(self, job_id: str) -> dict[str, Any]:

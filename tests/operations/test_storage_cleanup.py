@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from pados.config import Settings
 from pados.control.resource_summary import filesystem_metrics, storage_locations
 from pados.enterprise.classification import DataClassification
+from pados.install import backup_targets
 from pados.lifecycle.accounting import LocationStatus, account_storage, storage_report
 from pados.operability.log_settings import log_policy
 from pados.operations import storage_cleanup
@@ -30,6 +33,13 @@ def _file(path: Path, *, old: bool = True, data: bytes = b"x" * 100) -> Path:
     stamp = OLD if old else NOW.timestamp()
     os.utime(path, (stamp, stamp))
     return path
+
+
+def _leftover(folder: Path) -> Path:
+    """What a restore leaves that was killed while it had its script."""
+    script = _file(folder / backup_targets.SCRIPT)
+    backup_targets.mark_scratch(folder)
+    return script
 
 
 @pytest.fixture
@@ -56,18 +66,18 @@ def test_the_plan_holds_only_expired_files_that_pados_owns(world: tuple[Settings
     _file(runtime / "artifacts" / "worker_jobs" / "j1" / "receipt.json")
     _file(tmp_path / "projects" / "p" / "README.md")
     _file(runtime / "backups" / "b" / "backup-manifest.json")
-    leftover = _file(tmp_path / "tmp" / "pados-restore-abc" / "script.sql")
+    leftover = _leftover(tmp_path / "tmp" / "pados-restore-abc")
 
     plan = storage_cleanup.preview(settings, now=NOW)
 
     assert {(row["class"], row["name"]) for row in plan["files"]} == {
         ("runtime_logs", "pados-api.000001.log"), ("runtime_logs", "server-1.log"),
-        ("runtime_cache", "a.bin"), ("restore_leftovers", "script.sql")}
+        ("runtime_cache", "a.bin"), ("restore_leftovers", "restore.sql")}
     before = sorted(path for path in tmp_path.rglob("*") if path.is_file())
     result = storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"],
                                    now=NOW + timedelta(minutes=1))
     after = sorted(path for path in tmp_path.rglob("*") if path.is_file())
-    assert result["deleted"] == 4 and result["bytes_freed"] == 400 and len(before) - len(after) == 4
+    assert result["deleted"] == 4 and result["bytes_freed"] == 400 and len(before) - len(after) == 5  # and the mark
     assert (logs / "my-notes.txt").exists() and not leftover.parent.exists()
 
 
@@ -138,12 +148,55 @@ def test_an_invalid_storage_policy_stops_the_cleanup(world: tuple[Settings, Path
         storage_cleanup.preview(settings.model_copy(update={"storage_policy_path": str(broken)}), now=NOW)
 
 
+def test_a_folder_of_a_person_with_such_a_name_is_never_in_the_plan(world: tuple[Settings, Path], tmp_path: Path) -> None:
+    settings, _ = world
+    temporary = tmp_path / "tmp"
+    mine = [_file(temporary / "pados-restore-research" / name) for name in ("notes.txt", "restore.sql", "old/export.sql")]
+    renamed = _leftover(temporary / "pados-restore-ab12cd34").parent.rename(temporary / "pados-restore-kept")
+    beside = _file(_leftover(temporary / "pados-restore-ef56ab78").with_name("notes.txt"))  # added to a real leftover
+    plan = storage_cleanup.preview(settings, now=NOW)
+    assert [(row["class"], row["name"]) for row in plan["files"]] == [("restore_leftovers", "restore.sql")]
+    storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"], now=NOW)
+    assert all(path.exists() for path in (*mine, renamed / "restore.sql", beside))
+    assert not beside.with_name("restore.sql").exists()
+
+
+def test_a_cache_beside_artifacts_that_the_owner_placed_is_not_ours(world: tuple[Settings, Path], tmp_path: Path) -> None:
+    settings, runtime = world
+    _file(runtime / "cache" / "a.bin")
+    mine = _file(tmp_path / "study" / "cache" / "only-copy.bin")
+    elsewhere = settings.model_copy(update={"artifact_root": str(tmp_path / "study" / "artifacts")})
+    assert storage_cleanup.runtime_root(elsewhere) == mine.parents[1]
+    assert storage_cleanup.preview(elsewhere, now=NOW)["files"] == []
+    assert [row["name"] for row in storage_cleanup.preview(settings, now=NOW)["files"]] == ["a.bin"]
+
+
+def test_a_restore_marks_its_folder_before_it_writes(world: tuple[Settings, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real step, killed while pg_restore writes the script: what is left is recognized."""
+    settings, _ = world
+
+    class Killed(BaseException):
+        pass
+
+    def feed(*_: object) -> None:
+        [folder] = (tmp_path / "tmp").iterdir()
+        shutil.copytree(folder, tmp_path / "seen" / folder.name)
+        raise Killed
+
+    monkeypatch.setattr(backup_targets, "server_version", lambda *_: 160000)
+    with pytest.raises(Killed):
+        backup_targets.load(SimpleNamespace(feed=feed), settings, "pados", [])  # type: ignore[arg-type]
+    assert list((tmp_path / "tmp").iterdir()) == []
+    [left] = (tmp_path / "seen").iterdir()
+    assert backup_targets.is_own_scratch(left) and (left / backup_targets.SCRIPT).is_file()
+
+
 def test_an_empty_restore_folder_that_was_not_planned_stays(world: tuple[Settings, Path], tmp_path: Path,
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """A restore that runs now has made its folder and not yet written its script."""
     settings, _ = world
     temporary, original = tmp_path / "tmp", storage_cleanup.apply_purge
-    planned = _file(temporary / "pados-restore-dead" / "script.sql").parent
+    planned = _leftover(temporary / "pados-restore-dead").parent
     (temporary / "pados-restore-running").mkdir()
     empty = temporary / "pados-restore-old"
     empty.mkdir()
