@@ -6,7 +6,9 @@ Needs PADOS_RC2_D4_TEST_DATABASE_URL (a loopback ``pados_rc2_d4_*`` database mig
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -15,15 +17,17 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
 
 from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import jobs as job_rows
 from pados.project_knowledge import search as search_module
 from pados.project_knowledge import service as service_module
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import PARSER_VERSION, OcrSettings
 from pados.project_knowledge.extraction import extract as real_extract
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
-from pados.project_knowledge.service import KnowledgeService
+from pados.project_knowledge.service import ImportRequest, KnowledgeService
 from pados.project_knowledge.tools import TEXT_REFUSED, ToolError
 from pados.work_kinds.inputs import InputRefused
 from tests.elevated import RUNS_AS_ADMINISTRATOR, elevated
@@ -668,3 +672,101 @@ def test_failed_imports_that_keep_their_copy_share_one_limit_and_cancelling_free
     assert len(list(tmp_path.iterdir())) == copies == 1
     knowledge.cancel(project, kept["id"])
     assert add(knowledge, other, "b.md", f"y {uuid4()}")["error_code"] == "OCR_ENGINE_NOT_INSTALLED"
+
+
+_KILLED = """
+import os, sys
+from pathlib import Path
+from sqlalchemy import create_engine
+from tests.integration.project_knowledge_support import service, start
+knowledge = service(create_engine(os.environ["PADOS_RC2_D4_TEST_DATABASE_URL"]), Path(sys.argv[1]))
+knowledge._enqueue = lambda *_: os._exit(7)
+start(knowledge, sys.argv[2], "secret.md", "a confidential text")
+"""
+
+
+def _killed_upload(folder: Path, project: str) -> None:
+    done = subprocess.run([sys.executable, "-c", _KILLED, str(folder), project], check=False, timeout=120)
+    assert done.returncode == 7
+    assert [path for path in folder.rglob("source") if b"confidential" in path.read_bytes()]
+
+
+@pytest.mark.parametrize("next_step", ["look", "import"])
+def test_the_copy_of_an_upload_that_was_killed_is_removed(engine: Engine, tmp_path: Path, next_step: str) -> None:
+    project = new_project(engine)
+    _killed_upload(tmp_path, project)
+    knowledge = service(engine, tmp_path)
+    if next_step == "look":
+        knowledge.jobs(project)
+    else:
+        add(knowledge, project, "b.md", f"y {uuid4()}")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cleaning_up_takes_no_running_upload_no_copy_of_a_job_and_nothing_unknown(
+        engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: Any) -> Any:
+        raise KnowledgeError("OCR_ENGINE_NOT_INSTALLED")
+
+    monkeypatch.setattr(service_module, "extract", fail)
+    knowledge, other, project = service(engine, tmp_path), service(engine, tmp_path), new_project(engine)
+    kept = add(knowledge, project, "a.md", f"x {uuid4()}")
+    assert kept["retryable"] is True
+    unknown = [tmp_path / str(uuid4()) / "source", tmp_path / "notes" / "mine.txt"]
+    for path in unknown:
+        path.parent.mkdir()
+        path.write_text("not known to this installation", encoding="utf-8")
+
+    async def slowly() -> Any:
+        yield b"first part, "
+        await asyncio.to_thread(other.jobs, project)  # another program of PADOS cleans up in the middle
+        yield b"second part"
+
+    running = asyncio.run(knowledge.start_import(project, ImportRequest("b.md", "tester"), slowly()))
+    knowledge.close()
+    other.jobs(project)
+    assert {path.name for path in tmp_path.iterdir()} == {kept["id"], running["id"], *(path.parent.name for path in unknown)}
+    assert (tmp_path / running["id"] / "source").read_bytes() == b"first part, second part"
+    assert all(path.is_file() for path in unknown)
+
+
+def test_an_upload_for_another_database_is_left_alone(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = new_project(engine)
+    _killed_upload(tmp_path, project)
+    before = sorted(path.name for path in tmp_path.iterdir())
+    knowledge = service(engine, tmp_path)
+    monkeypatch.setattr(knowledge, "_owner", lambda: "0" * 64)
+    knowledge.jobs(project)
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
+
+
+def test_two_projects_that_end_their_uploads_together_share_one_limit(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    one, two = UUID(new_project(engine)), UUID(new_project(engine))
+    held = _one(engine, "SELECT coalesce(sum(file_size), 0) FROM corpus_knowledge_jobs WHERE kind = 'IMPORT' AND "
+                        "(status IN ('QUEUED', 'RUNNING') OR (status = 'FAILED' AND retryable))")
+    monkeypatch.setattr(job_rows, "MAX_STAGED_BYTES", int(held) + 100)
+    job = job_rows.NewJob("IMPORT", "tester", file_name="a.md", file_size=60, content_hash="0" * 64,
+                          classification=LEVEL.INTERNAL)
+    second: list[str] = []
+
+    def other() -> None:
+        with Session(engine) as session:
+            try:
+                job_rows.insert(session, two, job)
+                session.commit()
+                second.append("STORED")
+            except KnowledgeError as exc:
+                second.append(exc.code)
+
+    with Session(engine) as session:
+        job_rows.insert(session, one, job)
+        thread = threading.Thread(target=other, daemon=True)
+        thread.start()
+        thread.join(1)
+        waited = list(second)
+        job_rows.insert(session, one, job_rows.NewJob("REINDEX", "tester"))  # the first may go on: no lock the other way round
+        session.commit()
+    thread.join(20)
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM corpus_knowledge_jobs WHERE project_id = ANY(:p)"), {"p": [one, two]})
+    assert (waited, second) == ([], ["KNOWLEDGE_STAGING_FULL"])

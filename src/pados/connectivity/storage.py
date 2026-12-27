@@ -48,7 +48,8 @@ def _process_lock(path: Path) -> threading.Lock:
         return _PROCESS_LOCKS.setdefault(key, threading.Lock())
 
 
-def _try_lock(descriptor: int) -> bool:
+def try_lock(descriptor: int) -> bool:
+    """Lock an open file against other handles, also of this process. It ends with ``unlock`` or with the process."""
     try:
         if sys.platform == "win32":
             msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
@@ -59,7 +60,7 @@ def _try_lock(descriptor: int) -> bool:
     return True
 
 
-def _unlock(descriptor: int) -> None:
+def unlock(descriptor: int) -> None:
     if sys.platform == "win32":
         os.lseek(descriptor, 0, os.SEEK_SET)
         msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
@@ -80,14 +81,14 @@ def store_lock(path: Path, *, timeout: float = STORE_LOCK_TIMEOUT) -> Iterator[N
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         descriptor = os.open(path.with_name(f"{path.name}.lock"), flags, 0o600)
         try:
-            while not _try_lock(descriptor):
+            while not try_lock(descriptor):
                 if time.monotonic() >= deadline:
                     raise StoreLockTimeout(StoreLockTimeout.code)
                 time.sleep(0.01)
             try:
                 yield
             finally:
-                _unlock(descriptor)
+                unlock(descriptor)
         finally:
             os.close(descriptor)
     finally:
