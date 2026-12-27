@@ -170,3 +170,32 @@ def test_the_consume_step_rechecks_the_approval_it_binds(session: Session, route
     with pytest.raises(PermissionError, match="APPROVAL_CONSUMED"):
         loop_service._consume_for_loop(session, dict(stale), str(uuid4()))
     assert _row(session, approval_id)["consumed_by_loop_id"] is None
+
+
+def test_only_the_same_revocation_sent_again_gets_the_stored_answer(session: Session, tmp_path: Path) -> None:
+    project_id = _project(session, tmp_path / "ws")
+    request_id = _request(session, project_id)
+    approval_id = _approval(session, project_id, _subject(project_id, request_id, [API_STATIC]))
+
+    def revoke(key: str, reason: str) -> dict[str, object]:
+        return control_service.revoke_approval(session, approval_id, version=2, reason=reason, idempotency_key=key)
+
+    first = revoke("request-123", "incorrect worker")
+    assert first["decision_reason"] == "revoked:request-123: incorrect worker"  # as every version so far wrote it
+    assert revoke("request-123", "incorrect worker") == first
+    for key, reason in (("request-1", "another reason"), ("request-123", "another reason"), ("request-123", "")):
+        with pytest.raises(ValueError, match="APPROVAL_NOT_REVOCABLE"):
+            revoke(key, reason)
+
+
+def test_a_revocation_without_a_reason_can_be_sent_again(session: Session, tmp_path: Path) -> None:
+    project_id = _project(session, tmp_path / "ws")
+    approval_id = _approval(session, project_id, _subject(project_id, _request(session, project_id), [API_STATIC]))
+
+    def revoke(key: str) -> dict[str, object]:
+        return control_service.revoke_approval(session, approval_id, version=2, reason="", idempotency_key=key)
+
+    first = revoke("request-123")
+    assert revoke("request-123") == first
+    with pytest.raises(ValueError, match="APPROVAL_NOT_REVOCABLE"):
+        revoke("request-1")

@@ -328,8 +328,8 @@ def revoke_approval(
     A loop already running under the approval stops before its next route and waits for a human.
     """
     current = get_approval(session, approval_id)
-    marker = f"revoked:{idempotency_key}"
-    if current["status"] == "CANCELLED" and str(current.get("decision_reason") or "").startswith(marker):
+    marker = f"revoked:{idempotency_key}: {reason}" if reason else f"revoked:{idempotency_key}"
+    if current["status"] == "CANCELLED" and current.get("decision_reason") == marker:
         return current
     if current.get("subject_kind") != "WORK_ROUTE" or current["status"] not in {"PENDING", "APPROVED"}:
         raise ValueError("APPROVAL_NOT_REVOCABLE")
@@ -346,7 +346,7 @@ def revoke_approval(
             RETURNING *
             """
         ),
-        {"id": approval_id, "version": version, "decision_reason": f"{marker}: {reason}" if reason else marker},
+        {"id": approval_id, "version": version, "decision_reason": marker},
     ).mappings().one_or_none()
     if row is None:
         raise ValueError("stale approval version")
