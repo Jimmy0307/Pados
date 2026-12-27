@@ -407,6 +407,9 @@ stay. Each needs something unusual at the same time; the first four can cost or 
 | FAT and exFAT disks | They know no rights, so everybody who has the disk can read a backup that is not encrypted. | `pados backup --encrypt` |
 | Leftovers of earlier versions | Restore folders, uploads and copies without the mark of PADOS stay, because nothing proves whose they are. A restore folder in the folder for temporary files can hold a readable copy of a database. | `pados doctor` names what it finds; look and delete by hand |
 | Database setup of 6f418f1 that was killed | Its server is not stopped any more. | Restart the computer; `pados doctor` names the folder |
+| First setup of 6f418f1 that was killed | In one instant it can leave a cut `uninstall.exe`, and the new setup refuses that folder as foreign. Known from the code, not reproduced. | Choose another folder, or delete that one file; the message names it |
+| Folder chosen for the setup | A file `setup.lock` in it is deleted and a file `install.txt.new` can be overwritten, also when they are not from PADOS. Known from the code, not tested. | Choose an empty or a new folder |
+| Program copy with a linked `python` folder | It is accepted, as before, also when more start-up files lie behind the link. | Do not move that folder yourself |
 | Uploads | A crash right after an import ends can leave the copy of its file. | |
 | Cloud connections made before the check of public addresses | They work without that check. | Add them again; the card says so |
 | Gateway | A request that has left cannot be taken back by a cancel. One compressed block of an answer is unpacked before its size is checked. | |
