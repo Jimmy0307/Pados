@@ -45,7 +45,7 @@ describe("the question form with a picture", () => {
   const model = (pictures: Sight | null): ChatModel => ({ provider_id: "p", provider_kind: "ollama", provider_name: "Ollama", model: "m", model_ref: "r", usable: true, code: null, reasons: [], measured: true, pictures });
   const form = (pictures: Sight | null) => html(createElement(ChatForm, { auth: "t", projectId: "p", classification: "INTERNAL", models: [model(pictures)], busy: false, blocked: false, onSend: async () => true, onChoice: () => undefined,
     onOpenModels: () => undefined, onCloud: () => undefined, usedPictures: [], onChecked: () => undefined,
-    pictures: { chosen: ["i1"], shown: [picture], busy: false, error: null, redrawn: "", add: nothing, addFiles: nothing, toggle: () => undefined, remove: nothing, clear: () => undefined } }));
+    pictures: { chosen: ["i1"], shown: [picture], busy: false, error: null, redrawn: "", add: nothing, addFiles: nothing, toggle: () => undefined, remove: nothing, sent: () => undefined } }));
 
   it("says that a model made it, and that it goes once", () => {
     const shown = form({ supported: true, basis: "RUNTIME", checked_at: null, code: null });

@@ -18,7 +18,7 @@ type Made = { picture: ChatPicture; redrawn?: boolean };
 export type PictureDesk = {
   chosen: string[]; shown: ChatPicture[]; busy: boolean; error: unknown; redrawn: string;
   add: (make: (conversationId: string) => Promise<Made>) => Promise<void>;
-  addFiles: (files: File[]) => Promise<void>; toggle: (pictureId: string) => void; remove: (pictureId: string) => Promise<void>; clear: () => void;
+  addFiles: (files: File[]) => Promise<void>; toggle: (pictureId: string) => void; remove: (pictureId: string) => Promise<void>; sent: (pictureIds: string[]) => void;
 };
 
 /** The pictures of one conversation. ``ensure`` gives the conversation, and makes it when this is its first content. */
@@ -57,7 +57,7 @@ export function usePictures(auth: ControlAuth, conversationId: string | null, us
       setGone((now) => [...now, pictureId]);
       setChosen((now) => now.filter((item) => item !== pictureId));
     }),
-    clear: () => { setChosen([]); setRedrawn(""); },
+    sent: (pictureIds) => { setChosen((now) => now.filter((item) => !pictureIds.includes(item))); setRedrawn(""); }, // one that was added meanwhile stays
   };
 }
 

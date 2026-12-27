@@ -174,6 +174,31 @@ test("what was typed after a cloud offer was opened stays when the question is s
   await expect(question).toHaveValue("Another question");
 });
 
+test("a picture that was added after a cloud offer was opened stays when the question is sent", async ({ page }) => {
+  const conversation = { id: "c1", project_id: projectId, title: "x" };
+  const picture = (id: string) => ({ id, name: `${id}.png`, media_type: "image/png", width: 8, height: 8, size_bytes: 90, sha256: id, origin: "UPLOAD", created_at: "2026-12-28T00:00:00Z" });
+  await openCenter(page, [], { "GET /control/chat/models": { classification: "INTERNAL", models: [gateway] }, "GET /control/chat/conversations": { conversations: [] },
+    "POST /control/chat/conversations": { conversation }, "GET /control/chat/conversations/c1": { conversation, messages: [] },
+    "GET /control/chat/conversations/c1/pictures": { pictures: [picture("early"), picture("late")] },
+    "POST /control/chat/conversations/c1/cloud-offer": { offers: [offer], reasons: ["NO_LOCAL_MODEL"], refusal: null, local: [], classification: "INTERNAL" },
+    "POST /control/chat/conversations/c1/cloud-approval": { message: {} } });
+  await visit(page, "AI 對話");
+  const look = page.getByRole("button", { name: "本機無法回答？查看雲端選項" });
+  await page.locator("textarea[name=question]").fill("Why?");
+  await look.click();
+  const boxes = page.getByTestId("chat-pictures").getByRole("checkbox");
+  await boxes.nth(0).check();
+  await look.click();  // this offer has the first picture
+  const shown = page.getByTestId("cloud-offer-acme");
+  await expect(shown).toBeVisible();
+  await boxes.nth(1).check();
+  await shown.getByRole("checkbox").check();
+  await shown.getByRole("button", { name: "送出這一個問題" }).click();
+  await expect(page.getByTestId("cloud-panel")).toHaveCount(0);
+  await expect(boxes.nth(1)).toBeChecked();
+  await expect(boxes.nth(0)).not.toBeChecked();
+});
+
 test("a cloud API is added from its address and the name of its key", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const writes: Request[] = [];

@@ -56,7 +56,7 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
   }
   function sent(): void {
     setQuestion((now) => now === question ? "" : now); // what was typed meanwhile stays
-    pictures.clear();
+    pictures.sent(pictures.chosen); // those of this question: the offer keeps the function of its own moment
   }
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) void submit();
