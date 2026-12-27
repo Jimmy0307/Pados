@@ -282,7 +282,7 @@ line on stderr while one is set. Do not set them for normal use.
 %LOCALAPPDATA%\Programs\PADOS\          chosen in the setup; the ZIP has the same content
   package/     @pados-ai/runtime-win32-x64    cli/   @pados-ai/cli    node/   node.exe and its license
   postgres/    PostgreSQL 18 with pgvector (component.json: pins and digest)
-  pados.cmd, PADOS Terminal.cmd, Start PADOS.cmd, Stop PADOS.cmd, pados.ico, README.txt, licenses
+  pados.cmd, PADOS Terminal.cmd, Set up AI.cmd, Start PADOS.cmd, Stop PADOS.cmd, pados.ico, README.txt, licenses
   install.txt  version, app id and a PADOS_HOME other than the default, and complete=yes as the last line; written by the setup, absent in the ZIP
 ```
 

@@ -113,7 +113,9 @@ PADOS_MODEL_CATALOG=<checkout 的絕對路徑>\runtime\local\model-catalog.json
 
 ## 4. 明確授權：compute-node 註冊 — **使用者環境尚未完成**（TEST 的授權是臨時的，已移除）
 
-**建議做法：** 在這台電腦的終端機執行下列指令，並輸入畫面要求的確認字。管線輸入或程式代打都會被拒絕
+**最簡單的做法：** `pados ai setup`（安裝版：開始功能表的「設定 AI」）會用數字選單帶您完成第 2 到第 4 步，並列出聊天提供者的設定。
+
+**分開進行：** 在這台電腦的終端機執行下列指令，並輸入畫面要求的確認字。管線輸入或程式代打都會被拒絕
 （`A_PERSON_AT_A_TERMINAL_IS_REQUIRED`）；不能使用 `*` 授權所有專案。
 
 ```powershell

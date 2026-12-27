@@ -59,6 +59,7 @@ menu while that browser is your default browser, or open the **PADOS terminal** 
 | PADOS | starts PADOS if necessary and opens it |
 | PADOS status | says whether it runs, its address, version and data folder |
 | Stop PADOS | stops PADOS and its database. During an update, a backup or a command in a terminal it waits a moment and then refuses |
+| Set up AI | turns on AI step by step with numbered choices: a model of this computer, or a cloud model if you want one ([more](USER_INSTALLATION_GUIDE.md)) |
 | PADOS terminal | a window where the `pados` commands work, for example `pados doctor` |
 | Uninstall PADOS | see below |
 

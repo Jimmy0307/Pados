@@ -95,8 +95,18 @@ pados device pair          # a one-time code to type into the web page
 To accept a result you need a key once: open **This browser & devices** → **Security keys** → **Register a key**, use Windows
 Hello, a passkey or a USB key, and run the command that the page shows ([more](../identity/ACCEPTANCE_KEYS.md)).
 
-A local model works only after you measured, registered and authorized it (Ollama must already have it). The **Models** page
-does the first two with the control token; authorizing needs the terminal:
+The simple way to turn on AI is one command, on Windows also the Start menu entry **Set up AI** (「設定 AI」):
+
+```sh
+pados ai setup               # Traditional Chinese; English with: pados ai setup --lang en
+```
+
+You choose a model and your projects by number. PADOS measures the model (minutes; it needs the graphics card alone), registers it,
+shows what you are about to allow and allows it only when you type `yes`; Enter alone means No. It also sets the model for summaries
+and other work and offers the restart. A cloud model is a separate, optional choice that says what leaves the computer. You can leave at
+every step and run it again: finished steps are recognised.
+
+The same steps as single commands (Ollama must already have the model). The **Models** page does the first two with the control token.
 
 ```sh
 pados model measure ollama-local qwen3:8b --license Apache-2.0    # takes minutes and uses the GPU

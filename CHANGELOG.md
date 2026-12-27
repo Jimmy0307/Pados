@@ -4,6 +4,17 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### Turning on AI
+
+- **Added:** `pados ai setup`, on Windows also **Set up AI** in the Start menu: choose a model and projects by number. PADOS measures and
+  registers the model, allows it after your typed `yes`, sets the model for work and offers the restart. A cloud model is optional.
+- **Fixed:** the installed command line did not have `abilities`, `connectivity`, `goal`, `research` and `schedule`.
+- **Fixed:** `pados model measure` did not find the models when Ollama kept them in another folder than its default.
+- **Fixed:** paired pages asked for a control token in a field that they do not show.
+- **Fixed:** a question that was sent to a cloud model stayed in the text box.
+- **Fixed:** bold text in answers and drafts was shown as `**`, and a sum of zero as `USD 0E-10`.
+- **Fixed:** the quote report cut a long quote inside a word and without a mark. It now ends with whole words and shows where it was cut.
+
 ### What may go to a cloud model, checked at every attempt
 
 - **Fixed:** an answer that rested on a document only through an earlier answer did not record it. After a retry, content of a document
