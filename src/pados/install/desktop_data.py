@@ -164,11 +164,14 @@ def _begin(home: Path) -> None:
     used = in_use.wait_until_free(lambda: _what_goes(home), WAIT_SECONDS)
     if used is not None:
         raise DataInUse(_name_in(home, used))
+    settings = config_file(home)
+    if _is_link(settings.parent):
+        settings = settings.parent  # the file behind it is not ours; without the link PADOS does not find it either
     try:
-        config_file(home).unlink(missing_ok=True)
+        _remove(settings)
     except OSError as error:
         if in_use.refused_by_use(error):
-            raise DataInUse(_name_in(home, config_file(home))) from error
+            raise DataInUse(_name_in(home, settings)) from error
         raise
 
 

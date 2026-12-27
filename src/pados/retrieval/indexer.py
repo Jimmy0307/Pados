@@ -7,6 +7,8 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from pados.identity.long_paths import walk
+
 SECRET_PATTERNS = (
     re.compile(r"\b(api[_-]?key|secret|token|password)\b\s*[:=]", re.IGNORECASE),
     re.compile(r"\bsk-[A-Za-z0-9][A-Za-z0-9_-]{8,}"),
@@ -184,8 +186,9 @@ def index_file(session: Session, *, project_id: str, root: Path, path: Path) -> 
 def index_repository(session: Session, *, project_id: str, root: Path) -> list[IndexedFile]:
     root = _validate_repository_root(session, project_id=project_id, root=root)
     indexed: list[IndexedFile] = []
-    for path in sorted(root.rglob("*")):
-        if should_index(path, root):
+    # What a link leads to can lie outside the approved root.
+    for path in sorted(Path(here, name) for here, _, files in walk(root) for name in files):
+        if not path.is_symlink() and should_index(path, root):
             indexed.append(index_file(session, project_id=project_id, root=root, path=path))
     return indexed
 

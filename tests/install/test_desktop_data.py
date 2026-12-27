@@ -22,6 +22,7 @@ from pados.install import desktop, desktop_data, home_marker, lifecycle_lock
 from pados.install.desktop import DesktopError, Program
 from pados.install.home import config_file, ensure_layout
 from tests.install.memory_keys import MemoryKeys, use_memory
+from tests.windows_links import create_link_or_skip
 
 UP = {"endpoint": "http://127.0.0.1:8088"}
 ADDRESS = desktop.Address.of(UP)
@@ -205,6 +206,38 @@ def test_a_link_is_removed_and_its_target_stays(program: Scripted, tmp_path: Pat
         subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], capture_output=True, check=True)
     desktop_data.delete(home)
     assert (outside / "keep.txt").is_file() and not (home / "logs").exists()
+
+
+def test_the_settings_behind_a_link_are_not_deleted(program: Scripted, tmp_path: Path) -> None:
+    """``config`` leads to a folder of the person with a file of the same name. The deletion of the settings comes before all others."""
+    home, outside = _made(program.home()), tmp_path / "outside"
+    outside.mkdir()
+    for name in ("pados.env", "control.token", "key-names.json"):
+        (outside / name).write_text("mine", encoding="ascii")
+    config_file(home).unlink()
+    for path in (home / "config").iterdir():
+        path.unlink()
+    (home / "config").rmdir()
+    create_link_or_skip(outside, home / "config", directory=True)
+    InstallationSecrets(home).set(DATABASE, "a password")
+    assert desktop_data.delete(home) == [] and not home.exists()
+    assert [path.read_text(encoding="ascii") for path in outside.iterdir()] == ["mine"] * 3
+    assert InstallationSecrets(home).get(DATABASE) is None
+
+
+def test_a_deletion_that_ends_early_leaves_no_way_back_to_the_settings(program: Scripted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also behind a link: PADOS must never start with data that is half deleted."""
+    home, outside = _made(program.home()), tmp_path / "outside"
+    (home / "config").rename(outside)
+    create_link_or_skip(outside, home / "config", directory=True)
+
+    def refused(_: Path) -> None:
+        raise PermissionError(13, "in use", str(home / "data"))
+
+    monkeypatch.setattr(desktop_data, "forget_keys", refused)
+    with pytest.raises(desktop_data.PartlyDeleted):
+        desktop_data.delete(home)
+    assert not config_file(home).exists() and (outside / "pados.env").is_file()
 
 
 def test_a_folder_that_cannot_be_reached_is_not_called_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

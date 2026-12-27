@@ -31,6 +31,7 @@ import psutil  # type: ignore[import-untyped]
 from pados.execution import container_leftovers
 from pados.execution.app_container import ALL_CONTAINERS, admit
 from pados.execution.windows_job import ContainedFailure, ContainedRun, ContainmentError
+from pados.identity.long_paths import walk
 from pados.install.home import own_folder, trial_home
 from pados.logging_config import get_logger
 
@@ -55,7 +56,7 @@ def cache_folder() -> Path:
 
 
 def _files(root: Path, place: str) -> Iterator[tuple[str, Path]]:
-    for folder, names, files in os.walk(root):
+    for folder, names, files in walk(root):
         names[:] = sorted(name for name in names if name not in _SKIP_FOLDERS)
         inside = Path(folder).relative_to(root)
         for name in sorted(files):

@@ -209,6 +209,15 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - **Fixed:** when the setup could neither finish the change of the program folder nor take it back, because files on both sides were in use,
   its log named `cli.old` and similar folders as leftovers that may be deleted. At that moment they are the version before, which the next start puts back.
   They are not named any more, and the setup says that the change is not finished.
+- **Fixed:** when another program took a program file while the uninstaller deleted the data, the log said "the program is removed now" and then that
+  nothing of the program was removed. Only the second is said now. When all data was deleted and only the program could not go, that is said, too.
+- **Fixed:** the setup deleted an entry in the folder "Startup" or in the Start menu that has the name of a PADOS entry but starts another
+  program. It stays now, and the setup names it when PADOS has no entry of its own because of it. The uninstaller leaves it, too.
+- **Fixed:** when `config` in the data folder is a link to another folder, "delete the data" also deleted the file `pados.env` behind it. Only the link goes now.
+- **Fixed:** a damaged list of program files with a name that is no text was reported with broken characters; the list itself is named now.
+- **Fixed:** the setup wrote over the file `uninstall.exe` of another program when it was alone in the chosen folder. It refuses such a folder
+  now, and one with an `install.txt` of another program. What is left of an earlier PADOS can still be repaired.
+- **Fixed:** the setup called a disk full that has more free space than 2,000,000,000 MB, as a network share can report.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.
 - Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.
@@ -216,6 +225,11 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
 ### Small gaps closed
 
+- **Fixed:** a junction, a link between folders that every Windows account can make, is no longer followed out of a folder. Before the engine of the
+  search by meaning is loaded, PADOS deletes its `__pycache__` folders, and it would have deleted those behind a junction, too. The repository index and
+  the check of Markdown links read files behind one, the copy of the program that confined workers read took them in, and so did a release bundle. The
+  development factory, a reviewed batch of documents and the check of the runtime refuse a junction.
+- **Changed:** the repository index leaves out files that are symbolic links.
 - **Changed:** a computer whose last check is too old is shown as **Not known** on the overview and in the Remote console, no longer as
   online with an extra tag. Its load is left out and its models count as not verified. Work was never sent on the word of an old check.
 - `pados machine allow NAME` and `pados machine disallow NAME`: the permission to sign in to a registered computer, without writing

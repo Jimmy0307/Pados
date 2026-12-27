@@ -231,6 +231,11 @@ def test_a_disk_without_enough_space_is_named_before_anything_changes(made: Inst
     assert _install_with_free(made, monkeypatch, int(needed[1])) == (0, "") and made.versions() == {"2.0.0"}
 
 
+def test_a_very_large_disk_is_not_called_full(made: Installation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """More MB than a number of 32 bits holds: a share of the network can say that."""
+    assert _install_with_free(made, monkeypatch, 3_000_000_000) == (0, "") and made.versions() == {"2.0.0"}
+
+
 def _leftover_of_the_same_setup(one: Installation, version: str) -> Path:
     """The unfinished copy of a setup that was killed or refused. The next run of the same setup finds it."""
     stage = one.setups[version].parent / version / "stage"
@@ -353,6 +358,23 @@ def test_a_file_of_the_owner_in_the_program_folder_does_not_stop_the_uninstaller
     (made.program / "letter.txt").write_text("mine", encoding="ascii")
     hold(made.program / "letter.txt", "open", 300)
     assert made.uninstall_as_windows_does() == 0 and [path.name for path in made.program.iterdir()] == ["letter.txt"], made.reason(9)
+
+
+def test_an_entry_of_the_start_menu_that_nobody_can_read_for_a_moment_goes_too(made: Installation) -> None:
+    """Whose it is cannot be seen while a program has it for itself alone."""
+    assert made.install("1.0.0") == 0, made.reason()
+    taken, entry = threading.Event(), made.menu / "PADOS.lnk"
+
+    def hold() -> None:
+        with _held(entry, 0):
+            taken.set()
+            time.sleep(12)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert taken.wait(10) and made.uninstall_as_windows_does() == 0, made.reason(9)
+    holder.join()
+    assert not made.menu.exists() and not made.registered()
 
 
 @pytest.mark.parametrize("seconds", [16, 300])

@@ -205,7 +205,7 @@ def _assert_batch_tree(config: OperatorConfiguration, manifest: dict[str, Any]) 
         if current_path != root and current_path.is_symlink():
             raise OperatorError("SYMLINK_REPARSE_ESCAPE", "staging tree contains a link", status_code=422)
         for name in directories:
-            if (current_path / name).is_symlink():
+            if (current_path / name).is_symlink() or (current_path / name).is_junction():
                 raise OperatorError("SYMLINK_REPARSE_ESCAPE", "staging tree contains a link", status_code=422)
         for name in files:
             candidate = current_path / name

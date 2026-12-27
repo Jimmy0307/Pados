@@ -53,4 +53,12 @@ def below(folder: Path, skip: Callable[[Path], bool] = lambda _: False) -> Itera
                     waiting.append((path, entry.path))
 
 
-__all__ = ["LONGEST", "below", "deep", "given", "is_link"]
+def walk(folder: str | os.PathLike[str]) -> Iterator[tuple[str, list[str], list[str]]]:
+    """``os.walk`` that stays inside: os.walk and Path.rglob of Python 3.12 go into junctions, also when links are not to be followed. A link
+    to a folder is not named. ``folder`` itself may be one."""
+    for here, folders, files in os.walk(folder):
+        folders[:] = [name for name in folders if not (os.path.islink(place := os.path.join(here, name)) or os.path.isjunction(place))]
+        yield here, folders, files
+
+
+__all__ = ["LONGEST", "below", "deep", "given", "is_link", "walk"]

@@ -266,6 +266,57 @@ def test_entries_of_the_user_in_the_start_menu_stay(made: Installation) -> None:
         made.menu.rmdir()
 
 
+def _shortcut(path: Path, target: Path | None = None) -> str:
+    """The program that an entry starts. ``target``: makes the entry first."""
+    made = f"$l.TargetPath = '{target}'; $l.Save();" if target else ""
+    command = f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{path}'); {made} [Console]::Out.Write($l.TargetPath)"
+    path.parent.mkdir(exist_ok=True)
+    return subprocess.run([str(SYSTEM / "WindowsPowerShell" / "v1.0" / "powershell.exe"), "-NoProfile", "-Command", command],
+                          check=True, capture_output=True, text=True).stdout
+
+
+OTHERS = "start another program|會啟動其他程式"
+
+
+@pytest.mark.parametrize("option", ["", "/AUTOSTART=yes", "/AUTOSTART=no"])
+@pytest.mark.parametrize("content", ["another program", "no entry at all"])
+def test_an_entry_for_the_start_of_windows_that_is_not_of_pados_stays(made: Installation, content: str, option: str) -> None:
+    if content == "another program":
+        _shortcut(made.autostart, SYSTEM / "cmd.exe")
+    else:
+        made.autostart.write_bytes(b"mine")
+    before = made.autostart.read_bytes()
+    for version in ("1.0.0", "2.0.0"):
+        assert made.install(version, None, option) == 0 and made.autostart.read_bytes() == before, made.reason(9)
+        named = str(made.autostart) in made.reason(9)
+        assert named == (option == "/AUTOSTART=yes" or content != "another program"), made.reason(9)
+        assert not named or re.search(OTHERS, made.reason(9))
+    assert made.uninstall() == 0 and made.autostart.read_bytes() == before
+
+
+def test_an_entry_of_the_start_menu_that_starts_another_program_stays(made: Installation) -> None:
+    entry = made.menu / "PADOS.lnk"
+    _shortcut(entry, SYSTEM / "cmd.exe")
+    before = entry.read_bytes()
+    for version in ("1.0.0", "2.0.0"):
+        assert made.install(version) == 0 and entry.read_bytes() == before, made.reason(9)
+        assert str(entry) in made.reason(9) and re.search(OTHERS, made.reason(9)) and len(list(made.menu.iterdir())) == 5
+    assert made.uninstall() == 0 and [path.name for path in made.menu.iterdir()] == ["PADOS.lnk"] and entry.read_bytes() == before
+
+
+def test_entries_of_a_pados_that_is_not_there_any_more_are_written_again(made: Installation) -> None:
+    """The person deleted its folder by hand. Without this the new one would have no entry."""
+    gone = made.program.with_name("deleted by hand") / "PADOS.exe"
+    for entry in (made.menu / "PADOS.lnk", made.autostart):
+        assert Path(_shortcut(entry, gone)) == gone
+    assert made.install("1.0.0") == 0 and not made.reason(), made.reason(9)
+    for entry in (made.menu / "PADOS.lnk", made.autostart):
+        assert os.path.samefile(_shortcut(entry), made.program / "PADOS.exe")
+    assert made.install("2.0.0") == 0 and made.autostart.is_file() and not made.reason(), "an upgrade keeps the choice"
+    assert made.install("2.0.0", None, "/AUTOSTART=no") == 0 and not made.autostart.exists()
+    assert made.uninstall() == 0 and not made.menu.exists()
+
+
 def test_a_folder_below_one_that_other_accounts_can_change_is_refused(made: Installation) -> None:
     shared = Path(os.environ.get("PUBLIC", "C:/Users/Public")) / f"{made.app} 驗收 ไทย"  # inherits rights of every account
     shared.mkdir()
@@ -325,6 +376,41 @@ def test_a_folder_with_a_file_of_somebody_else_is_refused(made: Installation) ->
         assert [path.name for path in made.program.iterdir()] == [name] and not made.registered()
         (made.program / name).unlink()
         made.program.rmdir()
+
+
+@pytest.mark.parametrize("beside", [(), ("install.txt",), ("package.old/x.txt",)], ids=["alone", "with a list", "with an old folder"])
+def test_the_uninstaller_of_another_program_is_not_written_over(made: Installation, beside: tuple[str, ...]) -> None:
+    """The setup says so before it writes anything, also when the version information names another product."""
+    for source in (None, Path(os.environ["SYSTEMROOT"]) / "System32" / "where.exe"):
+        folder = made.program
+        folder.mkdir()
+        (folder / "uninstall.exe").write_bytes(source.read_bytes() if source else b"MZ of somebody else")
+        for name in beside:
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text("mine", encoding="ascii")
+        before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        assert made.install("1.0.0") == 2 and str(folder) in made.reason(), made.reason()
+        assert {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()} == before and not made.registered()
+        shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("left", [
+    ("uninstall.exe",), ("install.txt",), ("install.txt", "uninstall.exe"), ("cut install.txt", "uninstall.exe"), ("cut install.txt", "pados-files.txt"),
+    ("install.txt", "broken uninstall.exe"),
+], ids=" and ".join)
+def test_what_is_left_of_pados_is_repaired_without_an_entry_in_windows(made: Installation, left: tuple[str, ...]) -> None:
+    assert made.install("1.0.0") == 0
+    for path in list(made.program.iterdir()):
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.name not in {name.split()[-1] for name in left}:
+            path.unlink()
+    for name in left:
+        if name.startswith(("cut", "broken")):
+            (made.program / name.split()[-1]).write_bytes(b"MZ" if name.startswith("broken") else b"")
+    _remove_entries(made.app)
+    assert made.install("2.0.0") == 0, made.reason()
+    assert _sound(made.program) and made.versions() == {"2.0.0"} and made.registered()
 
 
 def test_a_foreign_library_does_not_survive_an_upgrade_in_a_place_where_it_is_loaded(made: Installation) -> None:

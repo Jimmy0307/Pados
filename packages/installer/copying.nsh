@@ -65,7 +65,7 @@ FunctionEnd
 Function RefuseFull
   IntOp $SpaceNeeded $SpaceNeeded + ${RESERVE_MB}
   ${If} $R1 != ""
-  ${AndIf} $R1 < $SpaceNeeded
+  ${AndIf} $R1 L< $SpaceNeeded  ; 64 bits: a share can have more MB than 32 hold
     StrCpy $SpaceFree $R1
     !insertmacro Refuse "$(TextNoSpace)"
   ${EndIf}

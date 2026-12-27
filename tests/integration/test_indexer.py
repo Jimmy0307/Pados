@@ -6,6 +6,7 @@ from pados.core.task_service import create_project
 from pados.db import session_scope
 from pados.retrieval.indexer import index_repository, search_chunks
 from pados.wiki.service import mark_stale_pages, upsert_wiki_page, write_module_wiki_page
+from tests.windows_links import create_link_or_skip
 
 
 def test_repository_index_secret_skip_and_fts() -> None:
@@ -35,6 +36,24 @@ def test_repository_index_rejects_root_outside_project_boundary(tmp_path: Path) 
             pass
         else:
             raise AssertionError("expected index_repository to reject outside root")
+
+
+def test_repository_index_takes_no_file_through_a_link(tmp_path: Path) -> None:
+    root, outside = tmp_path / "project", tmp_path / "outside"
+    for folder in (root, outside):
+        folder.mkdir()
+    (root / "own.py").write_text("OWN = 1\n", encoding="utf-8")
+    (outside / "private.py").write_text("PRIVATE = 1\n", encoding="utf-8")
+    create_link_or_skip(outside, root / "folder", directory=True)
+
+    def indexed() -> list[str]:
+        with session_scope() as session:
+            project_id = create_project(session, name="links-project", root_path=str(root.resolve()))
+            return [item.relative_path for item in index_repository(session, project_id=project_id, root=root)]
+
+    assert indexed() == ["own.py"]
+    create_link_or_skip(outside / "private.py", root / "file.py", directory=False)
+    assert indexed() == ["own.py"]
 
 
 def test_wiki_page_stale_detection(tmp_path: Path) -> None:

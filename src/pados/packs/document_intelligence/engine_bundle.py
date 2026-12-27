@@ -109,6 +109,8 @@ def tree_state(root: Path) -> TreeState:
 
 def _drop_caches(root: Path) -> None:
     for folder, names, _ in os.walk(root, followlinks=False):
+        if any(Path(folder, name).is_symlink() or Path(folder, name).is_junction() for name in names):
+            raise EngineError("ENGINE_FILES_CHANGED")  # os.walk goes into a junction: nothing is deleted behind one
         if _CACHE in names:
             names.remove(_CACHE)
             shutil.rmtree(Path(folder, _CACHE))

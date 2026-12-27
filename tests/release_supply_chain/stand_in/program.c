@@ -22,15 +22,23 @@ static void start_grandchild(const char *does) {
  * "delete slow" waits after it, "delete kept" and "delete away" answer that the data stays or cannot be reached, "delete nothing"
  * that PADOS never ran, "delete in use" that a file is in use and nothing was deleted. Without the folder the answer is 6;
  * "delete old" says "deleted" all the same, as versions before did, and "delete empty" for a folder that is there and has nothing.
- * "delete rest" deletes the data and answers that something of the owner stays. */
+ * "delete rest" deletes the data and answers that something of the owner stays. "delete slowly X" makes the file TEST_HOME.asked, waits
+ * five seconds, and does X. */
 static int delete_data(const char *how) {
     wchar_t home[MAX_PATH], path[MAX_PATH];
     GetEnvironmentVariableW(L"TEST_HOME", home, MAX_PATH);
+    if (strncmp(how, "slowly ", 7) == 0) {
+        swprintf_s(path, MAX_PATH, L"%s.asked", home);
+        CloseHandle(CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+        Sleep(5000);
+        how += 7;
+    }
     if (strcmp(how, "held") == 0) return 4;
     if (strcmp(how, "kept") == 0) return 3;
     if (strcmp(how, "away") == 0) return 5;
     if (strcmp(how, "nothing") == 0) return 8;
     if (strcmp(how, "in use") == 0) return 9;
+    if (strcmp(how, "broken") == 0) return 1;
     if (strcmp(how, "empty") == 0 || strcmp(how, "old") == 0) return 0;
     if (GetFileAttributesW(home) == INVALID_FILE_ATTRIBUTES) return 6;
     swprintf_s(path, MAX_PATH, L"%s\\config\\pados.env", home);

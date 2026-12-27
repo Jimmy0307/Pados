@@ -127,6 +127,10 @@ Function un.RefuseStopped
   ${If} $DataState == "part"
     !insertmacro Refuse "$(TextDataPart)"
   ${EndIf}
+  ${If} $DataState == "all"
+    Call un.SayData
+    !insertmacro Refuse "$(TextRunsYet)"
+  ${EndIf}
   ${If} $R9 == "9"
     !insertmacro Refuse "$(TextDataInUse)"
   ${EndIf}
@@ -230,15 +234,19 @@ FunctionEnd
 
 ; A part of the data was deleted, now or before. Another try can help, except when PADOS is damaged (40), may not delete the rest (3),
 ; cannot reach it (5) or does not find it (6): then the program goes, or nobody could ever remove it with this choice.
+Function un.RefusePart
+  ${If} $DataState == "part"
+  ${AndIf} $R9 != "40"
+  ${AndIf} $R9 != "3"
+  ${AndIf} $R9 != "5"
+  ${AndIf} $R9 != "6"
+  ${AndIf} $HomeThere == "yes"
+    Call un.RefuseStopped
+  ${EndIf}
+FunctionEnd
+
 Function un.CheckPart
   ${If} $DeleteData = 1
-    ${If} $R9 != "40"
-    ${AndIf} $R9 != "3"
-    ${AndIf} $R9 != "5"
-    ${AndIf} $R9 != "6"
-    ${AndIf} $HomeThere == "yes"
-      Call un.RefuseStopped
-    ${EndIf}
     StrCpy $Kept "yes"
   ${EndIf}
   Call un.SayData
@@ -262,12 +270,14 @@ Function un.RefuseLeft
 FunctionEnd
 
 ; Before the first file goes, of the program or of the data: when another program uses one, nothing of the program is removed (launcher/free.c). What is taken after this
-; look is tried again for as long.
+; look is tried again for as long. $R9 stays as it is when this returns.
 Function un.LookForUsed
+  Push $R9
   ClearErrors
   ExecWait '${LAUNCH} unused' $R9
   ${IfNot} ${Errors}
   ${AndIf} $R9 == "0"
+    Pop $R9
     Return
   ${EndIf}
   Call un.ReadFailure
@@ -278,42 +288,17 @@ Function un.LookForUsed
   !insertmacro Refuse "$(TextProgramInUse)"
 FunctionEnd
 
-; Below a folder "Startup" the user can have an entry with this name that starts something else: it stays. $OwnStart = "yes": it starts this
-; very program, "unknown": it could not be read. IShellLinkW::GetPath, through IPersistFile::Load.
+; In the folder "Startup" the user can have an entry with this name that starts something else: it stays. $OwnStart = "yes": it starts this
+; very program, "unknown": it could not be read.
 Function un.FindStart
+  StrCpy $LinkFile "$SMSTARTUP\$AppId.lnk"
+  Call un.WhoseLink
   StrCpy $OwnStart "no"
-  StrCpy $3 ""
-  ${IfNot} ${FileExists} "$SMSTARTUP\$AppId.lnk"
-    Return
-  ${EndIf}
-  StrCpy $OwnStart "unknown"
-  System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r1) i .r0'
-  ${If} $0 = 0
-    System::Call '$1->0(g "{0000010b-0000-0000-C000-000000000046}", *p .r2) i .r0'
-    ${If} $0 = 0
-      System::Call '$2->5(w "$SMSTARTUP\$AppId.lnk", i 0) i .r0'
-      ${If} $0 = 0
-        System::Call '$1->3(w .r3, i ${NSIS_MAX_STRLEN}, p 0, i 0) i .r0'
-      ${EndIf}
-      System::Call '$2->2()'
-    ${EndIf}
-    System::Call '$1->2()'
-  ${EndIf}
-  ${If} $3 == ""
-    Return
-  ${EndIf}
-  StrCpy $OwnStart "no"
-  StrCpy $4 "$INSTDIR\PADOS.exe"
-  System::Call 'kernel32::GetLongPathNameW(w r3, w .r5, i ${NSIS_MAX_STRLEN}) i .r0'  ; one of the two can be written with short names
-  ${If} $0 <> 0
-    StrCpy $3 $5
-  ${EndIf}
-  System::Call 'kernel32::GetLongPathNameW(w r4, w .r5, i ${NSIS_MAX_STRLEN}) i .r0'
-  ${If} $0 <> 0
-    StrCpy $4 $5
-  ${EndIf}
-  ${If} $3 == $4
+  ${If} $LinkOwner == "ours"
     StrCpy $OwnStart "yes"
+  ${ElseIf} $LinkOwner == "unknown"
+  ${OrIf} $LinkOwner == "busy"
+    StrCpy $OwnStart "unknown"
   ${EndIf}
 FunctionEnd
 
