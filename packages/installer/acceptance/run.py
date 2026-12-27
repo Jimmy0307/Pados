@@ -151,6 +151,7 @@ class Browser:
 
 OWN_FOLDERS = ("factory", "factory-drafts", "factory-work", "factory-toolchains", "language-servers", "project-checks", "exclusive-inference")
 DATA_GONE = ("The PADOS data has already been deleted", "PADOS 的資料已依您的選擇刪除")  # texts.nsh, TextDataGone
+DATA_SAFE = ("Your data is not affected.", "您的資料沒有受到影響。")  # texts.nsh, TextDataSafe
 
 
 class Run:
@@ -435,12 +436,8 @@ class Run:
             record.parent.mkdir(parents=True, exist_ok=True)
             record.write_text("of a project", encoding="ascii")
             record.chmod(0o444)
-        password, log = self._password(), Path(os.environ["TEMP"]) / "PADOS-setup.log"
-        before = len(log.read_text(encoding="utf-16")) if log.exists() else 0
-        with (self.program / "LICENSE").open("rb"):  # the data goes, and a file of the program cannot
-            check(self.uninstall("/DELETEDATA=yes") == 2 and not self.home.exists(), "the data is gone, a file is named")
-            said = log.read_text(encoding="utf-16")[before:]
-            check("LICENSE" in said and any(text in said for text in DATA_GONE), f"it says that the data is deleted: {said[-600:]}")
+        password = self._password()
+        self._refused_before_the_data(), self._file_taken_meanwhile()
         check(self.uninstall("/DELETEDATA=yes") == 0, "a second start finishes, and says nothing of data that was kept")
         check(not (STARTUP / "Startup" / f"{self.app_id}.lnk").exists() and not self.registered(), "no entry is left")
         check(self.backups.is_dir(), "a backup in another folder is kept")
@@ -448,6 +445,47 @@ class Run:
         check(password.encode() not in listed and self._home_id().encode() not in listed, "no key is left, also none of a model service")
         shutil.rmtree(self.program, ignore_errors=True)
         return {"credentials_left": 0, "folders_of_other_parts": list(OWN_FOLDERS)}
+
+    def _uninstall_and_hear(self) -> tuple[int, str]:
+        log = Path(os.environ["TEMP"]) / "PADOS-setup.log"
+        before = len(log.read_text(encoding="utf-16")) if log.exists() else 0
+        code = self.uninstall("/DELETEDATA=yes")
+        return code, log.read_text(encoding="utf-16")[before:]
+
+    def _refused_before_the_data(self) -> None:
+        """A file of the program is in use from the start: nothing of the data goes, and the uninstaller says so."""
+        def data() -> set[str]:
+            return {str(path.relative_to(self.home)) for name in ("config", "data", *OWN_FOLDERS) for path in (self.home / name).rglob("*")}
+
+        self.desktop("stop")
+        there, entries = data(), self._entries()
+        check(str(Path("config") / "pados.env") in there and len(there) > 100, f"there is data: {len(there)}")
+        with (self.program / "LICENSE").open("rb"):
+            code, said = self._uninstall_and_hear()
+        check(code == 2 and "LICENSE" in said and any(text in said for text in DATA_SAFE), f"it names the file, the data is safe: {code} {said[-600:]}")
+        check(data() == there and self._entries() == entries and bool(self.registered()), "nothing of the data went, and no key")
+
+    def _file_taken_meanwhile(self) -> None:
+        """Another program takes a file of the program while the data goes: the data is gone, and the uninstaller says that too."""
+        settings, taken, over = self.home / "config" / "pados.env", threading.Event(), threading.Event()
+
+        def take() -> None:
+            while settings.exists() and not over.wait(0.02):
+                pass
+            if not over.is_set():
+                with (self.program / "LICENSE").open("rb"):
+                    taken.set()
+                    over.wait()
+
+        other = threading.Thread(target=take, daemon=True)
+        other.start()
+        try:
+            code, said = self._uninstall_and_hear()
+        finally:
+            over.set()
+            other.join()
+        check(taken.is_set() and code == 2 and not self.home.exists(), f"the data is gone, a file was in use: {code} {said[-600:]}")
+        check("LICENSE" in said and any(text in said for text in DATA_GONE), f"it says that the data is deleted: {said[-600:]}")
 
     def _home_id(self) -> str:
         sys.path.insert(0, str(HERE.parents[2] / "src"))
