@@ -2,6 +2,9 @@
 """The shared table reader, the number field, the check of typed values, and the quote report."""
 from __future__ import annotations
 
+import csv
+import io
+import json
 from dataclasses import replace
 from typing import Any
 
@@ -150,6 +153,30 @@ def test_a_document_without_its_cells_is_not_read_from_its_text() -> None:
     old = replace(source, passages=tuple(replace(item, source=None) for item in source.passages))
     with pytest.raises(ToolRefused, match="WORK_DOCUMENT_IMPORT_AGAIN"):
         read_table(given("document", old))
+
+
+def _rows(found: ToolResult) -> list[dict[str, str]]:
+    return list(csv.DictReader(io.StringIO(found.files["quotes.csv"].decode("utf-8-sig"))))
+
+
+@pytest.mark.parametrize("filler", ["wonderful ", "well-known 12.5 "])
+def test_a_long_quote_is_marked_where_it_is_cut_and_never_inside_a_word(filler: str) -> None:
+    text = f"{filler * 60}the pump failed {filler * 60}".strip()
+    found = quote(("a.md", text), words="pump")
+    (row,) = _rows(found)
+    whole = {*filler.split(), "the", "pump", "failed"}
+    assert row["quote"] in text and set(row["quote"].split()) <= whole and len(row["quote"]) <= 400 and row["cut"] == "start, end"
+    report = found.files["quotes.md"].decode()
+    assert f"> … {row['quote']} …" in report and "shortened" in report
+    (item,) = json.loads(found.files["quotes.json"])["quotes"]
+    assert (item["cut_start"], item["cut_end"]) == (True, True)
+
+
+def test_only_the_side_that_was_cut_is_marked_and_chinese_is_cut_between_characters() -> None:
+    (row,) = _rows(quote(("a.md", "泵浦故障" + "很長的說明" * 100), words="泵浦"))
+    assert row["cut"] == "end" and row["quote"].startswith("泵浦故障很長") and len(row["quote"]) > 150
+    found = quote(("a.md", "The pump failed twice."), words="pump")
+    assert _rows(found)[0]["cut"] == "" and "…" not in found.files["quotes.md"].decode()
 
 
 def test_an_empty_first_cell_of_a_pasted_table_stays() -> None:

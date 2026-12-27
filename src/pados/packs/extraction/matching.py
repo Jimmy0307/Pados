@@ -56,6 +56,11 @@ class Found:
     note: str  # LINE_BREAK when a line break divided a word
 
 
+def divides(text: str, at: int) -> bool:
+    """Whether a cut before the character ``at`` goes through a word or number, also a joined one ("well-known", "12.5")."""
+    return 0 < at < len(text) and not any(char.isspace() or _CJK.match(char) for char in text[at - 1:at + 1])
+
+
 def _seen(text: str) -> str:
     """Without the characters nobody sees. A soft hyphen at the end of a line is a hyphen there."""
     shown = re.sub(rf"\u00ad(?={_NEW_LINE})", "-", text)
