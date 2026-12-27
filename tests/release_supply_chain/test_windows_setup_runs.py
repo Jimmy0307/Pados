@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -267,12 +268,20 @@ def test_entries_of_the_user_in_the_start_menu_stay(made: Installation) -> None:
 
 
 def _shortcut(path: Path, target: Path | None = None) -> str:
-    """The program that an entry starts. ``target``: makes the entry first."""
+    """The program that an entry starts. ``target``: makes the entry first. WScript.Shell works on a copy with a plain name: on an English
+    Windows it cannot save a name with Chinese letters, and says nothing."""
     made = f"$l.TargetPath = '{target}'; $l.Save();" if target else ""
-    command = f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{path}'); {made} [Console]::Out.Write($l.TargetPath)"
     path.parent.mkdir(exist_ok=True)
-    return subprocess.run([str(SYSTEM / "WindowsPowerShell" / "v1.0" / "powershell.exe"), "-NoProfile", "-Command", command],
-                          check=True, capture_output=True, text=True).stdout
+    with tempfile.TemporaryDirectory() as folder:
+        plain = Path(folder) / "entry.lnk"
+        if not target:
+            shutil.copyfile(path, plain)
+        command = f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{plain}'); {made} [Console]::Out.Write($l.TargetPath)"
+        found = subprocess.run([str(SYSTEM / "WindowsPowerShell" / "v1.0" / "powershell.exe"), "-NoProfile", "-Command", command],
+                               check=True, capture_output=True, text=True).stdout
+        if target:
+            shutil.copyfile(plain, path)
+    return found
 
 
 OTHERS = "start another program|會啟動其他程式"
