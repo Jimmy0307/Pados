@@ -22,6 +22,7 @@ from pados.dev_factory.tree import Repository
 from pados.execution import contained_program
 from pados.identity import long_paths
 from pados.packs.document_intelligence import engine_bundle
+from pados.project_knowledge import upload_marks
 from pados.release import package
 from pados.release.supply_chain import SupplyChainError, deterministic_tar_gz
 from pados.retrieval import indexer
@@ -169,3 +170,15 @@ def test_the_python_for_the_sandbox_takes_nothing_from_outside(tmp_path: Path, o
     _junction(copy / "Lib" / "link", outside)
     assert not toolchain._sound(copy)
     assert _all(outside) == {"letter.md", "letter.py", "letter.txt"}
+
+
+def test_copies_of_uploads_behind_a_link_are_not_looked_at(tmp_path: Path) -> None:
+    """They can be of another installation whose database has the same name."""
+    outside, job, asked = tmp_path / "outside", "11111111-1111-4111-8111-111111111111", []
+    outside.mkdir()
+    (outside / f"{job}{upload_marks.SUFFIX}").write_text("a" * 64, encoding="ascii")
+    _junction(tmp_path / "knowledge-imports", outside)
+    upload_marks.clean_up(tmp_path / "knowledge-imports", "a" * 64, lambda found: bool(asked.append(found)) or True)
+    assert asked == [] and [path.name for path in outside.iterdir()] == [f"{job}{upload_marks.SUFFIX}"]
+    upload_marks.clean_up(outside, "a" * 64, lambda found: bool(asked.append(found)) or True)
+    assert [str(found) for found in asked] == [job] and not list(outside.iterdir())

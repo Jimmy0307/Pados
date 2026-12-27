@@ -84,7 +84,10 @@ def _settled(mark: Path, job: UUID, owner: str, settle: Callable[[UUID], bool]) 
 
 
 def clean_up(root: Path, owner: str, settle: Callable[[UUID], bool]) -> None:
-    """``settle`` gets each job whose upload ended without this process or another one, and says whether its mark may go."""
+    """``settle`` gets each job whose upload ended without this process or another one, and says whether its mark may go.
+    Behind a link there can be the folder of another installation, with a database of the same name: nothing is removed there."""
+    if root.is_symlink() or root.is_junction():
+        return
     for mark in sorted(root.glob(f"*{SUFFIX}")):
         job = _job_of(mark)
         try:

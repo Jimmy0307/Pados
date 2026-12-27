@@ -24,7 +24,8 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - **Fixed:** free text from the headers of a gateway could reach receipts. Only numbers, times and known words are kept, also for the reason why an answer ended.
 - **Fixed:** the search before old document versions are removed followed links out of the stored results. It now stops and removes nothing,
   also when the folder of the results is a link itself.
-- **Fixed:** the copy of a file stayed on the disk when PADOS ended before its import was recorded. It is deleted at the next look or import.
+- **Fixed:** the copy of a file stayed on the disk when PADOS ended before its import was recorded. It is deleted at the next look or import,
+  but not when the folder of the uploads is a link.
 - **Fixed:** imports of two projects that ended at the same moment could together pass the limit for waiting files.
 
 ### Decisions, recovery and signing out

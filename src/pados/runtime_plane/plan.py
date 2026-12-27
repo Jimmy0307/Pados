@@ -167,6 +167,8 @@ class ModelPlanner:
         item = candidate.provider
         self._check_owner(item, project_id, plan.classification)
         window = plan.context_window
+        if item.context_window is not None and item.context_window != plan.provider.context_window:
+            window = min(window, item.context_window)
         if plan.bound is None:
             window = self._gateway_plan(candidate, project_id, plan.classification).context_window
         elif item.endpoint != plan.provider.endpoint:
@@ -174,7 +176,8 @@ class ModelPlanner:
         elif not any(_authorizes(node, plan.model_ref, project_id, plan.classification)
                      for node in _registrations(self.settings)):
             raise refuse(MODEL_NOT_AUTHORIZED, (item.provider_id,))
-        if plan.max_output_tokens > item.limits.max_output_tokens or plan.context_window > window:
+        if (plan.max_output_tokens > item.limits.max_output_tokens or plan.context_window > window
+                or plan.provider.limits.max_concurrent_calls > item.limits.max_concurrent_calls):  # its place was given under that number
             raise refuse(MODEL_LIMITS_CHANGED, (item.provider_id,))
 
     @staticmethod
