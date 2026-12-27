@@ -20,6 +20,10 @@ from pados.connectivity.storage import atomic_write_json, read_json
 JOURNAL_SCHEMA = "pados.compute-node.job-journal.v1"
 MAX_ENTRIES = 500
 MAX_AGE_SECONDS = 7 * 86_400.0  # far longer than any computer waits for a device
+CANCELLED_SCHEMA = "pados.compute-node.cancelled-early.v1"
+CANCELLED_NAME = "cancelled-early.list"  # not ``*.json``: an earlier version of the node takes it for no job and leaves it
+MAX_CANCELLED = 5000
+CANCELLED_SECONDS = 86_400.0  # longer than the longest work and the longest wait for a device together (an hour each)
 _TERMINAL = frozenset({"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "INTERRUPTED"})
 
 
@@ -81,6 +85,18 @@ class JobJournal:
                 self.write(entry)
             entries.append(entry)
         return entries
+
+    def cancelled(self) -> dict[str, float]:
+        """The requests that were cancelled before they were admitted, and when, oldest first."""
+        document = read_json(self.root / CANCELLED_NAME)
+        found = document.get("cancelled") if isinstance(document, dict) and document.get("schema") == CANCELLED_SCHEMA else None
+        if not isinstance(found, dict):
+            return {}
+        return {name: float(at) for name, at in sorted(found.items(), key=lambda item: item[1]) if type(at) in (int, float)}
+
+    def write_cancelled(self, cancelled: dict[str, float]) -> None:
+        """Durable when this returns, like ``write``."""
+        atomic_write_json(self.root / CANCELLED_NAME, {"schema": CANCELLED_SCHEMA, "cancelled": cancelled})
 
     def _files(self) -> list[Path]:
         return sorted(self.root.glob("*.json"), key=lambda path: path.stat().st_mtime)

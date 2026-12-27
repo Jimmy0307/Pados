@@ -7,6 +7,7 @@ import contextlib
 import json
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,12 +16,13 @@ from typing import Any
 import httpx
 import pytest
 
-from pados.compute_node.backends import BackendError
+from pados.compute_node.backends import BackendError, DeterministicBackend
 from pados.compute_node.circuit import CircuitBreaker, CircuitState, reset_circuits
 from pados.compute_node.gateway import AttemptRecorder, GatewayBackend, GatewayError, GatewayFailure
 from pados.compute_node.gateway_contract import parse_gateway_contract
-from pados.compute_node.jobs import _gateway_call
+from pados.compute_node.jobs import ExecuteRequest, _gateway_call
 from pados.compute_node.manifest import NodeCapability
+from pados.compute_node.service import NodeRuntime
 from pados.enterprise.classification import DataClassification
 from pados.resources.capability_profile import ExecutionConfig, OutputConstraint, ReasoningMode
 from tests.compute_node.gateway_support import (
@@ -32,6 +34,7 @@ from tests.compute_node.gateway_support import (
     sim_key,
     sim_stats,
 )
+from tests.compute_node.node_support import DEV_MODEL_ID, node_config, resolver
 
 CHAT = NodeCapability.LOCAL_INFERENCE
 PROMPT = {"messages": [{"role": "user", "content": "synthetic probe text 7f3a"}]}
@@ -349,3 +352,37 @@ def test_permission_is_asked_before_each_attempt_and_a_refusal_sends_nothing_mor
     with pytest.raises(PermissionError):
         chat(gateway, before_send=permitted)
     assert sim_stats(sim)["generate_requests"] == before + 1
+
+
+@pytest.mark.parametrize("end", ["cancel", "deadline"])
+def test_a_job_that_was_ended_while_the_gateway_is_waited_for_sends_nothing_more(sim: int, tmp_path: Path, end: str) -> None:
+    gateway = GatewayBackend("gw", contract=parse_gateway_contract(sim_contract(
+        f"http://127.0.0.1:{sim}", idempotency={"header_name": "Idempotency-Key", "honoured": True})), recorder=AttemptRecorder())
+
+    class Through(DeterministicBackend):
+        """The models of the test node, and the calls of the gateway."""
+
+        enforces_classification = True
+
+        def run(self, capability: Any, _model: str, item: Any, **asked: Any) -> Any:
+            return gateway.run(capability, "sim-small", item, **asked)
+
+    sim_control(sim, "rate_limited", times=1)  # come again in one second
+    jobs = NodeRuntime(node_config(tmp_path), resolver=resolver(), backends={"deterministic": Through()}).jobs
+    released, release = threading.Event(), jobs._release
+    jobs._release = lambda: (release(), released.set())  # type: ignore[method-assign, assignment, func-returns-value]
+    try:
+        job = jobs.submit(ExecuteRequest(request_id="r", work_package_id="w", run_id="r", capability=CHAT, model_id=DEV_MODEL_ID,
+                                         classification=DataClassification.INTERNAL, inputs=[PROMPT], output_path="o.txt",
+                                         timeout_seconds=0.5 if end == "deadline" else 20))
+        until = time.monotonic() + 5
+        while not gateway.recorder.recent() and time.monotonic() < until:
+            time.sleep(0.01)
+        if end == "cancel":
+            jobs.cancel(job["job_id"])
+        assert released.wait(5)
+        ended = jobs.get(job["job_id"])
+        assert ended["state"] == {"cancel": "CANCELLED", "deadline": "TIMED_OUT"}[end] and ended["artifacts"] == []
+        assert sim_stats(sim)["generate_requests"] == 1
+    finally:
+        jobs.shutdown()

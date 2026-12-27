@@ -103,6 +103,7 @@ class Shelf:
     withheld: Callable[[str], None] = lambda _path: None
     shown: dict[str, str] = field(default_factory=dict)
     searches: dict[str, list[str]] = field(default_factory=dict)
+    left_out: list[str] = field(default_factory=list)
     _holding: dict[str, bool] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -128,8 +129,11 @@ class Shelf:
                 self.withheld(path)
         return self._holding[path]
 
+    def listed(self) -> list[str]:
+        return list(self._entries)
+
     def listing(self) -> list[str]:
-        paths = list(self._entries)
+        paths = self.listed()
         return paths if len(paths) <= MAX_LISTED else [*paths[:MAX_LISTED], f"... and {len(paths) - MAX_LISTED} more"]
 
     def show(self, paths: Sequence[str]) -> None:
@@ -152,20 +156,19 @@ class Shelf:
             self.shown[path] = text if room else f"(not shown: {len(text)} characters are too many)"
 
     def search(self, words: Sequence[str]) -> None:
-        """Plain text, so that no pattern can be costly."""
+        """Plain text, so that no pattern can be costly. A file with a key is in no result, and all of them are named whatever
+        was searched: a result that names one only when a word is in it would tell what is in it."""
         wanted = [word for word in words if word and word not in self.searches]
         if not wanted:
             return
         contents = self._contents(tuple(self._entries.values()))
         found: dict[str, list[str]] = {word: [] for word in wanted}
+        self.left_out = [path for path, item in self._entries.items() if self.holds_key(path, contents[item.blob])]
         for path, item in self._entries.items():
-            content = contents[item.blob]
-            text = content.decode("utf-8", "replace")
-            here = [word for word in wanted if word in text and len(found[word]) < 60]
-            if here and self.holds_key(path, content):
-                for word in here:
-                    found[word].append(f"{path}: {WITHHELD}")
+            if self._holding[path]:
                 continue
+            text = contents[item.blob].decode("utf-8", "replace")
+            here = [word for word in wanted if word in text and len(found[word]) < 60]
             for number, line in enumerate(text.splitlines(), start=1) if here else ():
                 for word in here:
                     if word in line and len(found[word]) < 60:
@@ -177,7 +180,8 @@ class Shelf:
         self.search(search)
 
     def described(self) -> dict[str, Any]:
-        return {"all_files": self.listing(), "file_contents": dict(self.shown), "search_results": dict(self.searches)}
+        return {"all_files": self.listing(), "file_contents": dict(self.shown), "search_results": dict(self.searches),
+                **({"not_searched_because_they_hold_text_shaped_like_a_credential": self.left_out} if self.left_out else {})}
 
 
 def work_prompt(plan: Plan, task: Task, shelf: Shelf, *, finished: Sequence[dict[str, Any]], problem: str | None,

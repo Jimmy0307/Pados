@@ -32,6 +32,9 @@ from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopp
 from pados.skills.store import SkillStore
 
 AgentCall = Callable[..., agents.AgentResult]
+PERSON_ASKED = "A person asked for another attempt: "
+NOT_SENT_AGAIN = ("(not shown: the previous attempt, made by an earlier version of PADOS, touched text shaped like a credential. Do not change the "
+                  "files that hold it; a person has to take the credential out)")
 OPTIONS = {"HIGH_RISK_RESULT": ("ACCEPT", "RETRY", "REJECT"), "ATTEMPTS_EXHAUSTED": ("RETRY", "REJECT"),
            "RESULT_NO_LONGER_APPLIES": ("RETRY", "REJECT")}
 
@@ -71,6 +74,14 @@ def refuse_held_keys(before: Shelf, changed: Sequence[str]) -> None:
         raise _Rejected("These files already hold text shaped like a credential, so neither they nor a change of them is sent to an "
                         f"agent: {', '.join(held[:20])}. Take the credential out of the repository yourself, make it invalid where it "
                         "was issued, and start a new plan from that commit; or leave these files out of the task.")
+
+
+def held_in_change(repository: Repository, trees: Sequence[str], change: str) -> list[str]:
+    """The files that a saved change names and that hold a credential in one of the trees. Its lines alone do not show it: those of a
+    private key are nothing special without the line above them."""
+    shelves = [Shelf(repository, tree) for tree in dict.fromkeys(trees)]
+    return sorted({path for shelf in shelves for path in shelf.listed() if f"a/{path}" in change
+                   and (old := shelf.content(path)) and secret_shaped([old])})
 
 
 def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
@@ -269,14 +280,32 @@ class Factory:
         """The person sees which files an agent asked for and did not get."""
         return lambda path: self.journal.event("FILE_WITHHELD", task_id=task.task_id, detail=path)
 
+    def _from_before(self, plan: Plan, task: Task, shelf: Shelf) -> tuple[str | None, str | None]:
+        """The problem and the change of the attempt before. The run may be older than the rule that a change of a file with a key is
+        not kept, so both are looked at again before they are sent."""
+        item = self.journal.state()["tasks"][task.task_id]
+        problem, previous = item["problem"], item.get("previous")
+        if previous:
+            held = held_in_change(shelf.repository, (shelf.tree, shelf.repository.tree_of(plan.base)), previous)
+            if held or secret_shaped([previous.encode("utf-8", "replace")]):
+                self.journal.event("PREVIOUS_CHANGE_WITHHELD", task_id=task.task_id,
+                                   detail="holds text shaped like a credential" + (f": {', '.join(held)}" if held else ""))
+                previous = NOT_SENT_AGAIN
+                if problem and not problem.startswith(PERSON_ASKED):  # its writer saw the change, and may quote it
+                    problem = NOT_SENT_AGAIN
+        if problem and secret_shaped([problem.encode("utf-8", "replace")]):
+            self.journal.event("PROBLEM_WITHHELD", task_id=task.task_id, detail="holds text shaped like a credential")
+            problem = NOT_SENT_AGAIN
+        return problem, previous
+
     def _propose(self, plan: Plan, task: Task, shelf: Shelf) -> tuple[conversation.Edit, ...]:
         tasks = self.journal.state()["tasks"]
         finished = [{"task_id": other.task_id, "objective": other.objective.splitlines()[0][:200]}
                     for other in plan.tasks if tasks[other.task_id]["status"] == DONE]
+        problem, previous = self._from_before(plan, task, shelf)
         shelf.show([path for path in shelf.listing() if not outside([path], task.paths)][:40])
         for left in reversed(range(MAX_ROUNDS)):
-            prompt = work_prompt(plan, task, shelf, finished=finished, problem=tasks[task.task_id]["problem"],
-                                 previous=tasks[task.task_id].get("previous"), last_round=left == 0,
+            prompt = work_prompt(plan, task, shelf, finished=finished, problem=problem, previous=previous, last_round=left == 0,
                                  skills=chosen_skills(plan, self.settings))
             done = self._call(plan, task.worker, prompt)
             if not done.ok:
@@ -414,7 +443,7 @@ class Factory:
         if answer == "ACCEPT":
             self._take(plan, task, state, str(request["commit"]), str(request["tree"]))
         elif answer == "RETRY":
-            note = f"A person asked for another attempt: {reason}" if reason else item["problem"]
+            note = f"{PERSON_ASKED}{reason}" if reason else item["problem"]
             self.journal.save(with_task(state, task.task_id, status=PENDING, attempts_before_retry=item["attempts"], problem=note))
         else:
             self.journal.save(with_task(state, task.task_id, status=REJECTED))
