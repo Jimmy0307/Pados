@@ -284,6 +284,25 @@ def test_an_installation_that_had_no_permission_yet_needs_a_restart(settings: Se
     assert run(settings.model_copy(update={"compute_nodes_config": ""})) == cli.RESTART
 
 
+def test_leaving_after_the_first_permission_still_says_that_a_restart_is_needed(settings: Settings, keys: Type, tmp_path: Path,  # noqa: F811
+                                                                                monkeypatch: pytest.MonkeyPatch, capsys: Out) -> None:
+    """The next run finds the document and would not say it again."""
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "config" / "pados.env"))
+    fresh = settings.model_copy(update={"compute_nodes_config": ""})
+
+    def way(_dialogue: Dialogue, _settings: Settings, _missing: tuple[str, ...], write: bool) -> bool:
+        if write:
+            registry_path(fresh).parent.mkdir(parents=True, exist_ok=True)
+            registry_path(fresh).write_text("{}", encoding="utf-8")
+        raise KeyboardInterrupt
+
+    for write in (False, True):
+        monkeypatch.setattr(cli, "_WAYS", (("start.local", lambda *args, write=write: way(*args, write=write)),))
+        keys("1")
+        assert run(fresh) == 0
+        assert ("下次啟動 PADOS 時就會生效" in capsys.readouterr().out) is write
+
+
 def test_a_person_may_agree_in_chinese(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(person, "_at_terminal", lambda: True)
     monkeypatch.setattr(person, "_account", lambda: "someone")

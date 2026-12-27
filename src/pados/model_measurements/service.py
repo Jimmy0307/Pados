@@ -29,7 +29,7 @@ from pados.config import Settings
 from pados.connectivity.storage import StoreLockTimeout, atomic_write_json, read_json, store_lock
 from pados.local_intelligence.benchmark import BenchmarkRefused
 from pados.local_intelligence.catalog_store import CatalogStoreError
-from pados.local_intelligence.measurement import REPORT_FILE, MeasurementTarget, directory_name, measure
+from pados.local_intelligence.measurement import PHASES, REPORT_FILE, MeasurementTarget, directory_name, measure
 from pados.local_intelligence.profile_builder import EvidenceRefused
 from pados.logging_config import get_logger
 from pados.model_measurements.ollama_store import with_folder
@@ -41,7 +41,6 @@ from pados.runtime_plane.reservations import EXCLUSIVE_ACTIVE, QUEUE_FULL, QUEUE
 
 SCHEMA = "pados.model-measurement-run.v1"
 RUNNING, DONE, CANCELLED, FAILED, INTERRUPTED = "RUNNING", "DONE", "CANCELLED", "FAILED", "INTERRUPTED"
-PHASES = ("latency", "quality", "context", "memory", "determinism", "concurrency", "timeout", "reload")
 READ_ATTEMPTS = 5
 WAIT_SECONDS = 0.5  # the GPU is free now or the person is told; a measurement never waits in the queue
 MAX_NAMED = 20

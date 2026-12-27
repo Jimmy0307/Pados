@@ -16,8 +16,7 @@ from pados.compute_node.device_registry import load_registry, registry_path
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.install.home import installed_home
-from pados.local_intelligence.measurement import directory_name
-from pados.model_measurements.service import PHASES
+from pados.local_intelligence.measurement import PHASES, directory_name
 from pados.providers.diagnostics import DETECTED_ID, ProviderDiagnostics
 from pados.providers.setup import SetupError
 from pados.runtime_plane.models import (

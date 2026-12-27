@@ -49,6 +49,7 @@ from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.models import profile_from_capability
 
 REPORT_FILE = "MODEL_CAPABILITY_PROFILE.json"
+PHASES = ("latency", "quality", "context", "memory", "determinism", "concurrency", "timeout", "reload")
 REPORT_SCHEMA = "pados.local-intelligence.measurement-report.v1"
 UNKNOWN_LICENSE = "LicenseRef-Unknown"
 _NAME = re.compile(r"[^A-Za-z0-9_.-]+")

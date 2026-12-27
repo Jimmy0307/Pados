@@ -48,25 +48,33 @@ def _with_documents(settings: Settings) -> Settings:
 
 
 def run(dialogue: Dialogue, settings: Settings) -> int:
+    # The server of an installation learns only at its start that the document of the permissions exists.
+    first = installed_home() is not None and not settings.compute_nodes_config.strip()
+    status, finished = _run(dialogue, settings, first)
+    if first and not finished and registry_path(settings).is_file():  # the next run finds it and would not say so
+        dialogue.say("restart.later")
+    return status
+
+
+def _run(dialogue: Dialogue, settings: Settings, first: bool) -> tuple[int, bool]:
+    """The exit code, and whether the person came to the end."""
     try:
         if not at_terminal():
             raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
         dialogue.say("start")
         way = _WAYS[dialogue.choose("start.title", [dialogue.text(key) for key, _ in _WAYS])][1]
-        # The server of an installation learns only at its start that the document of the permissions exists.
-        first = installed_home() is not None and not settings.compute_nodes_config.strip()
         missing = tuple(_missing_settings(settings))
-        return _restart(dialogue) if way(dialogue, _with_documents(settings), missing) or first else 0
+        return (_restart(dialogue) if way(dialogue, _with_documents(settings), missing) or first else 0), True
     except (LeftSetup, KeyboardInterrupt):
         dialogue.say("left")
-        return 0
+        return 0, False
     except SQLAlchemyError:
         dialogue.say("error.DATABASE")
     except httpx.HTTPError:
         dialogue.say("error.UNREACHABLE")
     except (OSError, ValueError, RuntimeError, SetupError, ReservationRefused) as exc:
         _explain(dialogue, exc)
-    return 1
+    return 1, False
 
 
 def _explain(dialogue: Dialogue, exc: Exception) -> None:
