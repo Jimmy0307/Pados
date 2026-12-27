@@ -37,7 +37,7 @@ def test_no_approval_shows_its_text(monkeypatch: pytest.MonkeyPatch, row: dict[s
                                     candidates: list[dict[str, Any]], kind: str) -> None:
     answers = {decisions._APPROVALS: [row], decisions._CANDIDATES: candidates}
     monkeypatch.setattr(decisions, "rows", lambda session, query, values: answers.get(query, []))
-    monkeypatch.setattr(decisions, "recovery_items", lambda *_: {"items": []})
+    monkeypatch.setattr(decisions, "recovery_items", lambda *_: {"items": [], "open_left_out": {"loops": False, "jobs": False}})
     [item] = ControlData(Settings(), lambda _: contextlib.nullcontext()).decisions(PROJECT)  # type: ignore[arg-type]
     assert (item["kind"], item["id"]) == (kind, f"approval:{APPROVAL}") and item["title"]
     for part in ("acme", "node.exe", "intranet", "private-argument"):
@@ -49,7 +49,7 @@ def test_a_task_from_the_phone_is_named_without_its_words(monkeypatch: pytest.Mo
     draft = {"id": APPROVAL, "project_id": PROJECT, "project_name": "p", "title": PRIVATE, "body": body,
              "created_at": datetime.now(UTC)}
     monkeypatch.setattr(decisions, "rows", lambda _session, query, _values: [draft] if query == decisions.OPEN else [])
-    monkeypatch.setattr(decisions, "recovery_items", lambda *_: {"items": []})
+    monkeypatch.setattr(decisions, "recovery_items", lambda *_: {"items": [], "open_left_out": {"loops": False, "jobs": False}})
     [item] = ControlData(Settings(), lambda _: contextlib.nullcontext()).decisions(PROJECT)  # type: ignore[arg-type]
     assert item["kind"] == "DRAFT" and item["title"] == "A task sent from a phone needs its kind of work"
     assert "acme" not in json.dumps(item) and "intranet" not in json.dumps(item)
