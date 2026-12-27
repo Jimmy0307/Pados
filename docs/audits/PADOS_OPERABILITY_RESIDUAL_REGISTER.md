@@ -392,5 +392,29 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 
 Real scans in any language, and Chinese OCR beyond one synthetic page; two physical computers; a phone; security keys and Windows Hello;
 Entra ID and Google; an enterprise gateway; ClamAV; a real GitHub repository; REA, OpenMAIC, AI Scientist, exo and an image server;
-macOS. The acceptance of the Windows setup program is still running. How to do each:
+macOS. How to do each:
 [EXTERNAL_ACCEPTANCE_RUNBOOK.md](../operations/EXTERNAL_ACCEPTANCE_RUNBOOK.md), [DEVICE_ACCEPTANCE_RUNBOOK.md](../operations/DEVICE_ACCEPTANCE_RUNBOOK.md).
+
+### Known limits after the code reviews of 2026-12-26 and 2026-12-27
+
+Two rounds of review over the whole increment, and a last look at their repairs, found faults that are repaired. These points are true and
+stay. Each needs something unusual at the same time; the first four can cost or show data and say what helps.
+
+| Where | Limit | What helps |
+|---|---|---|
+| Moving a backup | A file that another program puts under the same name in the instant between the last look and the deletion is lost. | Let no other program write to a backup while it is moved |
+| Moving a backup | A network share is refused: Windows cannot confirm there that the copy survives a power failure. | Copy it yourself, then `pados backup --verify PLACE` |
+| FAT and exFAT disks | They know no rights, so everybody who has the disk can read a backup that is not encrypted. | `pados backup --encrypt` |
+| Leftovers of earlier versions | Restore folders, uploads and copies without the mark of PADOS stay, because nothing proves whose they are. A restore folder in the folder for temporary files can hold a readable copy of a database. | `pados doctor` names what it finds; look and delete by hand |
+| Database setup of 6f418f1 that was killed | Its server is not stopped any more. | Restart the computer; `pados doctor` names the folder |
+| Uploads | A crash right after an import ends can leave the copy of its file. | |
+| Cloud connections made before the check of public addresses | They work without that check. | Add them again; the card says so |
+| Gateway | A request that has left cannot be taken back by a cancel. One compressed block of an answer is unpacked before its size is checked. | |
+| Lowered number of calls | It stops a waiting question, but not a waiting picture. | Cancel the picture |
+| Spending of a damaged month | Counted again it can hold one answer twice: too high, never too low. | |
+| MCP servers | A program that is replaced between the check and its start can still start, without arguments. | Keep MCP programs in a folder that only you can change |
+| Development factory | The first search looks for keys in every file (4.5 seconds for 26 MB). A path with a quote or a backslash is not recognized in a saved change. A `.git` file with a second name is not read, so the main checkout is not left out then. | |
+| Second computer | A job that was accepted and then cancelled is remembered through the last 500 jobs. | |
+| Folder that PADOS holds open | On Windows an empty one can still be turned into a junction by a program of the same account. What is opened through it is refused. | |
+| Copies of engines for the workers | Links inside an engine folder are left out. A folder that is itself moved with a link works. | |
+| Withdrawing an approval by the API | Key `a` with reason `b`, and key `a: b` without a reason, count as the same request. Repairing it needs a change of the sealed core. | |

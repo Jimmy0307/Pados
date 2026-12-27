@@ -26,6 +26,14 @@ Status: candidate, not published. The date and the SHA-256 of the files are ente
 - 從較舊的版本更新時，資料會轉換成新格式。PADOS 會先問您並做備份。
 - 備份不包含金鑰與密碼；在另一台電腦還原後要重新輸入。加密備份的通行碼遺失後無法救回。
 
+### 已知限制
+
+- 未加密的備份放在 USB 隨身碟（FAT／exFAT）或共用磁碟時，能開啟該位置的人都讀得到。請改用 `pados backup --encrypt`。
+- 備份不能直接移到網路磁碟；請自行複製，再用 `pados backup --verify 位置` 檢查。
+- 舊版留下、無法確認來源的暫存檔不會自動刪除。`pados doctor` 會列出找到的項目，由您決定。
+- 以前新增的雲端連線要重新新增一次，才會檢查對方是否為公開位址。
+- 已經送到雲端的問題無法收回，即使之後按了取消。
+
 ### 尚未在真實環境驗證
 
 - 兩台實體電腦、真實手機、實體安全金鑰與 Windows Hello
@@ -61,6 +69,16 @@ This is a version for trying out. Do not keep the only copy of important data in
 - Reading text in pictures and scanned PDF files needs Tesseract, which you install yourself, and for Chinese its Traditional Chinese language file.
 - An update from an older version converts the data. PADOS asks first and makes a backup.
 - Backups hold no keys and passwords; enter them again after a restore on another computer. A lost passphrase of an encrypted backup cannot be recovered.
+
+### Known limits
+
+- A backup that is not encrypted can be read by everybody who can open its place, on a USB stick (FAT, exFAT) or a shared disk. Use `pados backup --encrypt`.
+- A backup cannot be moved to a network drive. Copy it yourself, then check it with `pados backup --verify PLACE`.
+- Temporary files of earlier versions whose origin is not proven are not deleted. `pados doctor` names what it finds, and you decide.
+- A cloud connection from an earlier version is checked for a public address only after you add it again.
+- A question that has left for the cloud cannot be taken back by a cancel.
+
+All of them: [residual register](../audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md#known-limits-after-the-code-reviews-of-2026-12-26-and-2026-12-27)
 
 ### Not validated in the real world yet
 
