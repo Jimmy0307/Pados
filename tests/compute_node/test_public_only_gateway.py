@@ -42,6 +42,9 @@ def resolves(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> None:
     (PUBLIC, True), (OTHER, True), ("10.0.0.5", False), ("192.168.1.10", False), ("172.16.0.1", False), ("127.0.0.1", False),
     ("169.254.169.254", False), ("100.64.0.1", False), ("198.18.0.5", False), ("0.0.0.0", False), ("224.0.0.1", False),
     ("::1", False), ("fd00::1", False), ("fe80::1%3", False), ("::ffff:192.168.1.10", False), ("64:ff9b::c0a8:10a", False),
+    ("64:ff9b::5db8:d822", True), ("64:ff9b::7f00:1", False), ("64:ff9b::a00:5", False), ("64:ff9b::a9fe:a9fe", False),
+    ("64:ff9b::6440:1", False), ("64:ff9b::c058:6301", False), ("64:ff9b::", False), ("64:ff9b:1::5db8:d822", False),
+    ("64:ff9b:0:0:1::5db8:d822", False),
     ("2002:c0a8:10a::1", False)])
 def test_which_addresses_are_public(address: str, public: bool) -> None:
     assert is_public_address(address) is public
