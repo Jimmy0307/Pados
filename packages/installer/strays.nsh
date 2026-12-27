@@ -174,6 +174,7 @@ Function ${UN}WhoseLink
   ${IfNot} ${FileExists} "$3"
     ${If} $5 == "PADOS.exe"
     ${OrIf} $5 == "PADOS Terminal.cmd"
+    ${OrIf} $5 == "Set up AI.cmd"
       StrCpy $LinkOwner "gone"
     ${ElseIf} $5 == "uninstall.exe"  ; many products have one, so its place must be the one of PADOS
       ${GetParent} "$3" $5

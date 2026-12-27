@@ -310,7 +310,7 @@ def test_an_entry_of_the_start_menu_that_starts_another_program_stays(made: Inst
     before = entry.read_bytes()
     for version in ("1.0.0", "2.0.0"):
         assert made.install(version) == 0 and entry.read_bytes() == before, made.reason(9)
-        assert str(entry) in made.reason(9) and re.search(OTHERS, made.reason(9)) and len(list(made.menu.iterdir())) == 5
+        assert str(entry) in made.reason(9) and re.search(OTHERS, made.reason(9)) and len(list(made.menu.iterdir())) == 6
     assert made.uninstall() == 0 and [path.name for path in made.menu.iterdir()] == ["PADOS.lnk"] and entry.read_bytes() == before
 
 
@@ -348,7 +348,7 @@ def test_the_uninstall_entry_of_a_pados_that_was_deleted_by_hand_is_written_agai
     names = {path.name for path in made.menu.iterdir()}
     shutil.rmtree(old)
     assert made.install("2.0.0") == 0 and not made.reason(), made.reason(9)
-    assert {path.name for path in made.menu.iterdir()} == names and len(names) == 5
+    assert {path.name for path in made.menu.iterdir()} == names and len(names) == 6
     for entry in made.menu.iterdir():
         assert os.path.samefile(Path(_shortcut(entry)).parent, made.program), entry
     assert made.uninstall() == 0 and not made.menu.exists()

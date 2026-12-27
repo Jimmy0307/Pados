@@ -313,7 +313,7 @@ class Run:
         check(self.install("older", f"/HOME={self.home}", f"/D={self.program}") == 0, "the setup succeeds")
         check(self.registered()["DisplayVersion"] == variants.OLDER_VERSION, "it is in the list of programs")
         menu = sorted(path.name for path in (STARTUP / self.app_id).iterdir())
-        check(len(menu) == 5 and "PADOS.lnk" in menu, "it is in the Start menu")
+        check(len(menu) == 6 and "PADOS.lnk" in menu, "it is in the Start menu")
         check(not (STARTUP / "Startup" / f"{self.app_id}.lnk").exists(), "it does not start at sign-in unless chosen")
         check(not self.home.exists(), "the setup makes no data")
         return {"start_menu_entries": len(menu)}

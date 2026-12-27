@@ -104,6 +104,8 @@ def test_no_way_out_of_the_setup_is_silent() -> None:
 
 
 def test_the_small_programs_name_everything_by_its_full_path(builder: ModuleType) -> None:
+    assert builder.SMALL_FILES["Set up AI.cmd"].splitlines()[-1] == "pause"  # the last words stay readable
+    assert 'call "%~dp0pados.cmd" ai setup' in builder.SMALL_FILES["Set up AI.cmd"]
     for name, text in builder.SMALL_FILES.items():
         assert text.isascii() and "%~dp0" in text, name
         assert not re.search(r"(?m)^\s*(node|python|cmd)\b", text), name

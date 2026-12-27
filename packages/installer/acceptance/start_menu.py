@@ -65,7 +65,8 @@ def of_a_sound_program(run: Any, menu: Path) -> dict[str, Any]:
         return int(run.call([str(run.program / "PADOS.exe"), *words], 1800).returncode)
 
     entries = sorted(words_of(entry) for entry in menu.glob("*.lnk"))
-    check(entries == [("PADOS Terminal.cmd", ""), ("PADOS.exe", "open"), ("PADOS.exe", "status"), ("PADOS.exe", "stop"), ("uninstall.exe", "")],
+    check(entries == [("PADOS Terminal.cmd", ""), ("PADOS.exe", "open"), ("PADOS.exe", "status"), ("PADOS.exe", "stop"), ("Set up AI.cmd", ""),
+                      ("uninstall.exe", "")],
           f"each entry of the Start menu opens its own part of PADOS: {entries}")
     projects = run.browser.projects()
     check(said("stop", "--quiet") == 0 and run.desktop("status")["status"] == "STOPPED", "PADOS.exe stops it")

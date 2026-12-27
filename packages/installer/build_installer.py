@@ -51,6 +51,7 @@ SMALL_FILES = {
     "pados.cmd": '@echo off\n"%~dp0pados-run.exe" cli %*\n',
     "PADOS Terminal.cmd": ('@echo off\ntitle PADOS\nset "PATH=%~dp0;%PATH%"\ncd /d "%USERPROFILE%"\n'
                            'echo Type "pados help" to see the commands.\n"%SystemRoot%\\System32\\cmd.exe" /k\n'),
+    "Set up AI.cmd": ('@echo off\ntitle PADOS - AI\ncd /d "%USERPROFILE%"\ncall "%~dp0pados.cmd" ai setup\necho.\npause\n'),
     "Start PADOS.cmd": LAUNCH.format(command="open"),
     "Stop PADOS.cmd": LAUNCH.format(command="stop"),
 }
@@ -58,6 +59,7 @@ README = """PADOS {version} for Windows (64-bit)
 
 Start:      "PADOS" in the Start menu, or PADOS.exe in the portable folder.
 Stop:       "Stop PADOS" in the Start menu, or the file "Stop PADOS.cmd".
+Turn on AI: "Set up AI" in the Start menu, or the file "Set up AI.cmd".
 Commands:   "PADOS terminal", then: pados help
 Your data:  %LOCALAPPDATA%\\PADOS (the portable folder uses the same place)
             To carry the data with the portable folder, make a folder with the name PADOS-Data beside PADOS.exe before the first start.
@@ -67,6 +69,7 @@ License:    AGPL-3.0-only (LICENSE, NOTICE); other parts: THIRD_PARTY_NOTICES.md
 
 啟動：開始功能表的「PADOS」，或免安裝資料夾裡的「PADOS.exe」。
 停止：開始功能表的「停止 PADOS」，或「Stop PADOS.cmd」。
+設定 AI：開始功能表的「設定 AI」，或「Set up AI.cmd」。
 指令：開啟「PADOS 終端機」，輸入 pados help
 資料：%LOCALAPPDATA%\\PADOS（免安裝版也使用同一個位置）
       若要讓資料跟著免安裝資料夾一起移動，請在第一次啟動前，在 PADOS.exe 旁邊建立名為 PADOS-Data 的資料夾。

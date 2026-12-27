@@ -492,6 +492,7 @@ Function WriteShortcuts
   !insertmacro WriteLink "$SMPROGRAMS\$AppId\PADOS.lnk" "$R6" "open" "$INSTDIR\pados.ico"
   !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextStatus).lnk" "$R6" "status" "$INSTDIR\pados.ico"
   !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextStop).lnk" "$R6" "stop" "$INSTDIR\pados.ico"
+  !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextSetUpAi).lnk" "$INSTDIR\Set up AI.cmd" "" "$INSTDIR\pados.ico"
   !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextTerminal).lnk" "$INSTDIR\PADOS Terminal.cmd" "" "$INSTDIR\pados.ico"
   !insertmacro WriteLink "$SMPROGRAMS\$AppId\$(TextUninstall).lnk" "$INSTDIR\uninstall.exe" "" ""
   StrCpy $LinkFile "$SMSTARTUP\$AppId.lnk"
