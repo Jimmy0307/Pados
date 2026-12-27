@@ -195,6 +195,12 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | 3cdf5a3, three at once, third | 28 of 28 passed | folder with Chinese characters and blanks, data folder of 97 characters, the longest that is allowed; 2,756 s; evidence `2e1aa62ade1e86ccbb99ba5d599fb4c295be25e4606b941ac09f8ad7ed5ba42d` |
 | 3cdf5a3, letters that no code page here knows | 28 of 28 passed | folder with Thai and Korean letters; 2,536 s; evidence `4529ca990255005bac537e1f9c4e58f7d52046b401cc0bb60c7580c1cdda46c8` |
 | 3cdf5a3, hosted Windows Server (build 26100), run 51854719858 | 28 of 28 passed | standard account without administrator rights; built there from the same commit; 2,167 s; evidence `62574186bcfccf461d3c3742eab21073a2a459eedb1f5c5cc42e7e567892ba40` |
+| 6f418f1, complete run | 28 of 28 passed | plain English folder; 2,979 s; evidence `0e92b95d6380f86e8efef57301cf30510b89f09ae9ff6670e846af71e0dd7d5f` |
+| 6f418f1, three at once | 28 of 28 passed, all three | blanks; Chinese characters; both, with the longest data folder; 2,931 to 2,980 s; evidence `2e09cb083a7575e85d0c23e836800852d5e3de974f46fc1d2cc09c052b28200d`, `27025a2a76f32bd41743eac4cd3f3ea563261357aaaadb0c398086cc87f2c9a4`, `042fb9996e5039f1487f500f629ed1f78c990b8cddfd612ff88538bfdaaa7a75` |
+| 6f418f1, Thai and Korean letters, first | **failed** at step 20 | the acceptance itself: it could not write its damage into a `node.exe` that Windows still had mapped. Changed in the acceptance (e73b535e), no file of the product; evidence `559bc13e5366b8599e2a0d4ab122e299aafc1f0033e1c0427bb0459269a4fe30` |
+| 6f418f1, Thai and Korean letters, second | failed at step 3 | the name given to the run made the data folder longer than the 97 characters that are allowed; the setup refused it, as it should; evidence `0d06033d02ae3d96314c9c7a4850efccf501f4f6a47fe39e04dcb275ef822d96` |
+| 6f418f1, Thai and Korean letters, third | 28 of 28 passed | the same setup, the acceptance of e73b535e; 2,812 s; evidence `08d4514e74e447dff3ab96897f9a2fbc09e350ac1171ded2f6e02076dd408c15` |
+| 6f418f1, hosted Windows Server, run 51927373285 | 28 of 28 passed | standard account without administrator rights; built there from the same commit |
 
 **What the runs of 3cdf5a3 show, and what not.** All five local runs used the one setup of the table under [Proof](#proof), one after the other
 in the order above, with no other work on the computer; the three at once started within 27 milliseconds. No step was left out and no run was
@@ -492,6 +498,16 @@ The complete acceptance of 3cdf5a3 has these changes and the three new steps.
   program of the same account can make one.
 
 ## Proof
+
+**6f418f1**, from a clean checkout, built on the development computer; handed to the owner for trying on 2026-12-26:
+
+| File | Size | SHA-256 |
+|---|---|---|
+| Setup | 81,009,555 bytes | `3cb90f402647aad0283947a1e359e30521b653946e3f38e88f2b314e8adbd543` |
+| Portable ZIP | 125,649,250 bytes | `ae057b7566dbdb316484e54a8f754ecf5f0a3dbc1597128ab8923cba6a003400` |
+| SBOM | 50,582 bytes | `2e3b06e81bd2473c1b760613932cf834b3f161c74b9c9ce1ce3d1c2bf0f78b81` |
+
+Three starts of it at the same moment on one folder answered 2, 0 and 2.
 
 **3cdf5a3**, from a clean checkout (`"dirty": false` in the build report and in every evidence file), built on the development computer:
 

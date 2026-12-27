@@ -119,3 +119,28 @@ ID-5 describes 2026-11-14. Since then one half of it changed:
   account for terminal decisions. It is not a sign-in and attests no browser.
 
 ID-5 stays open for these last two.
+
+## Update 2026-12-27 (review of the whole increment by another provider)
+
+Codex read the source of the whole increment in three rounds, on 2026-12-26 and 2026-12-27. It could only read: nothing was run or changed by
+it, so each finding was checked against the code here before it was repaired. The severities below are those of Codex.
+
+| Round | Read | Findings | What was found, in short |
+|---|---|---|---|
+| 1 | the increment | 31, two of them CRITICAL | The command line could delete a folder that is not of PADOS when `PADOS_HOME` pointed at it. A recovery dropped databases by their name alone. Keys in a repository reached an outside agent. A question that waited was sent although its cloud connection had been switched off. |
+| 2 | the repairs of round 1, and the rest again | 38 | Repairs that did not cover every way in; deletion of files by name; a cancelled job that asked a gateway again; amounts that were released although a text had left. |
+| 3 | the repairs of round 2 | 18; 10 marked as blocking, two of these are the same fault | A way back after an activated restore that could not succeed; a warning about readable backups that came after the copy; links as the starting folder of a copy or a clean-up. |
+
+**What was done.** Every finding that a person with ordinary use can meet, and every one that can delete, show or lose data of a person, is repaired with
+a test, or it stands with its limit in the
+[residual register](../audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md) ("Known limits after the code reviews"). The rules that came out of it:
+
+- PADOS deletes only what carries a mark or a record that it made itself. A name proves nothing.
+- Limits, level, model, price and authorization are read again right before a text leaves the computer.
+- A walk through a folder does not enter a link, on Windows also not a junction, and a linked starting folder is refused where something is
+  deleted or packed.
+- The sealed core changed in one comparison only: withdrawing an approval counts as a repetition only with the same key and the same reason.
+
+**What this does not say.** No round ended without findings. The repairs of round 3 were read here line by line and tested, but not by another
+provider again. A separate reviewer read the state `abce067b` (without the part on models and chat) and answered MERGE. No person from outside
+has tested PADOS as an attacker would.
