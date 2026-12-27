@@ -62,7 +62,12 @@ nothing is contacted. The address must be public `https`; the highest level is `
 The file says `public_only`, so a name that leads into a private network later is refused at the moment of the connection, before the
 key or any text leaves. A proxy or VPN program that answers names with made-up private addresses is refused too. Your own server in
 a private network is connected with a contract of its own or as a compute node, not with this form. A file made before this rule has no
-`public_only`; make the connection again to get it.
+`public_only`. PADOS does not add it by itself, because the form took a server in a private network too; the card of such a connection
+asks you to add it again. In a network with IPv6 only (NAT64, `64:ff9b::/96`), the IPv4 address inside the answer is judged.
+
+An answer is read up to 4 MiB and not further, also when it is packed (`gzip` or `deflate`, once; anything else is refused). Token counts
+that are negative, no whole numbers or above 1,000,000,000 count as not reported. The reason for the end of an answer is kept only
+when it is one of the known words, for example `stop` or `max_tokens`.
 A chat call is sent once, because these services do not promise that a repeated key has no second effect.
 
 JSON paths are a small closed language: `a.b`, `a[0]`, `a[*].id`. Any credential-looking value anywhere in the file

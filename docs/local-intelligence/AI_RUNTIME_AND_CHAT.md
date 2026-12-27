@@ -137,7 +137,7 @@ Each call reserves its place before it starts, in a file that all PADOS processe
 - Each answer records every document that it rests on, also those that it knows only from earlier answers. Answers written
   before this was recorded, and everything after them in the same conversation, are not sent to a cloud model
   (`HISTORY_ORIGINS_UNKNOWN`); models on this computer still get them, judged by all documents of the conversation up to there.
-  A new conversation has no such limit.
+  Start a new conversation and repeat there what the cloud model needs to know.
 
 `pados.chat.context.ContextSource` is the port for retrieval: `ProjectMarkdownSource` (files) and `KnowledgeSource`
 (knowledge base), joined by `ProjectSources`.
@@ -155,6 +155,7 @@ enough for this kind of work. Looking at the offer sends nothing.
   address or the price changed, it sends nothing (`CLOUD_OFFER_CHANGED`). The audit record is written first, without the
   text; if it cannot be written, nothing is sent (`AUDIT_NOT_WRITTEN`). Asking again needs a new approval.
 - The approved highest cost also binds later attempts: if the price rose while the question waited, nothing more is sent.
+- If the limits of a model were lowered while a question waited, it is not sent (`MODEL_LIMITS_CHANGED`). Ask again.
 - Governed tasks have no such offer.
 
 ## Usage and cost
@@ -173,7 +174,10 @@ its receipt.
 - A gateway with a limit but without a price gets no calls (`SPENDING_COST_UNKNOWN`). PADOS never guesses a price.
 - When a call ends without reported tokens, the full reserved amount stays counted, as `UNKNOWN`. So does the reservation of a
   process that died. Only a call that certainly never reached the gateway gives its amount back. When a question is sent again, each
-  attempt that may have arrived keeps its own amount.
+  attempt that may have arrived keeps its own amount. The same holds when anything else goes wrong after the text left, for example
+  a full disk, and when the reported tokens cannot be true.
+- No amount in the spending record may be below zero. Where an earlier version wrote one, PADOS counts this month again from the usage
+  records.
 - The limit is as right as the prices you entered. It does not see what other programs spend with the same key. Set a limit
   at the provider too. A gateway that a remote compute node calls is not covered.
 
