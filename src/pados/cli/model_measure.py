@@ -2,14 +2,16 @@
 """``pados model measure`` and ``pados model authorize-gateway``."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from pados.cli.model import _ERRORS, ModelCommandError, _project_ids, _refuse, _show, grant, model_app
-from pados.compute_node.gateway_contract import ContractError, load_gateway_contract
+from pados.compute_node.gateway_contract import ContractError, GatewayContract, load_gateway_contract
 from pados.compute_node.line_stream import CancelToken
+from pados.compute_node.registry import NodeRegistration
 from pados.config import Settings, get_settings
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import ProviderKeyResolver
@@ -22,13 +24,14 @@ from pados.local_intelligence.runtimes import RuntimeEndpoint
 from pados.model_measurements.ollama_store import with_folder
 from pados.providers.diagnostics import ProviderDiagnostics
 from pados.providers.setup import GATEWAY_KIND, ProviderSettings
+from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.runtime_plane.capacity import reservation_book
 from pados.runtime_plane.models import measurements_dir
 from pados.runtime_plane.plan import gateway_model_ref
 from pados.runtime_plane.reservations import Demand, ReservationRefused
 
 MEASURE_SECONDS = 86_400.0  # an upper bound; the place is given back when this process ends
-_MEMORY_REFUSED = {
+MEMORY_REFUSED = {
     "GPU_MEMORY_BASE_MOVED": (
         "Other programs used the graphics card at the same time, so its memory cannot be told apart from that of this model. "
         "Nothing was stored as a result. Close programs that use the card, then measure again.",
@@ -80,6 +83,17 @@ def measurement_target(item: ProviderSettings, model: str, models_dir: Path | No
     return MeasurementTarget(endpoint, model, item.context_window, credential, models_dir)
 
 
+def run_measurement(settings: Settings, provider_id: str, model: str, out: Path, *, log: Callable[[str], None],
+                    models_dir: Path | None = None, spdx: str = UNKNOWN_LICENSE) -> tuple[ModelCapabilityProfile, Path]:
+    """Measure into ``out``, alone on the computer. Returns the profile and its report; authorizes nothing."""
+    item = provider_entry(settings, provider_id)
+    target = measurement_target(item, model, models_dir)
+    target = target if models_dir else with_folder(target)
+    demand = Demand(provider_id, model, "MEASUREMENT", hold_seconds=MEASURE_SECONDS, exclusive=True, endpoint=item.endpoint)
+    with reservation_book(settings).reserve(demand, CancelToken()):
+        return measure(target, out, spdx=spdx, log=log)
+
+
 @model_app.command("measure")
 def model_measure(
     provider_id: ProviderArgument,
@@ -90,24 +104,42 @@ def model_measure(
     """Measure a model that a local runtime already has. Takes minutes and uses the GPU alone. Authorizes nothing."""
     settings = get_settings()
     out = measurements_dir(settings) / directory_name(provider_id, model)
-    book = reservation_book(settings)
     try:
-        item = provider_entry(settings, provider_id)
-        target = measurement_target(item, model, models_dir)
-        target = target if models_dir else with_folder(target)
-        demand = Demand(provider_id, model, "MEASUREMENT", hold_seconds=MEASURE_SECONDS, exclusive=True,
-                        endpoint=item.endpoint)
-        with book.reserve(demand, CancelToken()):
-            profile, report = measure(target, out, spdx=license_spdx, log=lambda line: typer.echo(line, err=True))
+        profile, report = run_measurement(settings, provider_id, model, out, models_dir=models_dir, spdx=license_spdx,
+                                          log=lambda line: typer.echo(line, err=True))
         _show({"measured": profile.artifact.model_ref, "profile_id": profile.profile_id, "report": str(report),
                "authorization": "NOT_AUTHORIZED",
                "next": f'pados model register "{report}" --profile-id {profile.profile_id}'})
     except (*_ERRORS, BenchmarkRefused, EvidenceRefused, ReservationRefused) as exc:
         if str(exc) == "MODEL_STORE_NOT_FOUND":
             typer.echo("PADOS did not find the folder where Ollama keeps this model. Name it with --models-dir.", err=True)
-        for line in _MEMORY_REFUSED.get(getattr(exc, "code", ""), ()):
+        for line in MEMORY_REFUSED.get(getattr(exc, "code", ""), ()):
             typer.echo(line, err=True)
         raise _refuse(exc) from None
+
+
+def read_contract(item: ProviderSettings) -> GatewayContract:
+    if item.kind != GATEWAY_KIND or item.contract_path is None:
+        raise ModelCommandError("PROVIDER_NOT_A_GATEWAY")
+    try:
+        return load_gateway_contract(item.contract_path)
+    except ContractError as exc:
+        raise ModelCommandError(str(exc)) from None
+
+
+def gateway_ceiling(item: ProviderSettings, contract: GatewayContract) -> DataClassification:
+    """The lower one of the contract's and the provider entry's level."""
+    ceiling = item.max_classification if contract.policy.max_classification.permits(item.max_classification) \
+        else contract.policy.max_classification
+    if ceiling is DataClassification.RESTRICTED:
+        raise ModelCommandError("PROVIDER_RESTRICTED_NEVER_RELEASED")
+    return ceiling
+
+
+def grant_gateway(settings: Settings, ref: str, projects: tuple[str, ...], ceiling: DataClassification) -> NodeRegistration:
+    """The adapter runs inside PADOS, so its address is recorded; the gateway's own address is in the contract."""
+    return grant(settings, ref, projects, endpoint=f"http://127.0.0.1:{settings.api_port}", node_name="gateway-model",
+                 ceiling=ceiling)
 
 
 @model_app.command("authorize-gateway")
@@ -123,24 +155,15 @@ def model_authorize_gateway(
     settings = get_settings()
     try:
         item = provider_entry(settings, provider_id)
-        if item.kind != GATEWAY_KIND or item.contract_path is None:
-            raise ModelCommandError("PROVIDER_NOT_A_GATEWAY")
-        try:
-            contract = load_gateway_contract(item.contract_path)
-        except ContractError as exc:
-            raise ModelCommandError(str(exc)) from None
+        contract = read_contract(item)
         projects, ref = _project_ids(project), gateway_model_ref(provider_id, model, contract)
-        ceiling = item.max_classification if contract.policy.max_classification.permits(item.max_classification) \
-            else contract.policy.max_classification
-        if ceiling is DataClassification.RESTRICTED:
-            raise ModelCommandError("PROVIDER_RESTRICTED_NEVER_RELEASED")
+        ceiling = gateway_ceiling(item, contract)
         _show({"authorize": ref, "projects": projects, "highest_classification": ceiling.value,
                "destination": contract.base_url, "measured": False,
                "warning": "The question, the conversation and the chosen documents are sent to this address."})
         word = ref.rsplit(":", 1)[-1][:8]
         confirmed(f"Type {word} to authorize this model: ", word)
-        node = grant(settings, ref, projects, endpoint=f"http://127.0.0.1:{settings.api_port}", node_name="gateway-model",
-                     ceiling=ceiling)  # the adapter runs inside PADOS; the gateway's own address is in the contract
+        node = grant_gateway(settings, ref, projects, ceiling)
         _show({"authorized": ref, "projects": node.project_ids})
     except _ERRORS as exc:
         raise _refuse(exc) from None

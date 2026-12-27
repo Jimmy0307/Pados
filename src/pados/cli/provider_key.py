@@ -68,13 +68,22 @@ def _hidden(prompt: str) -> str:
         raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED") from None
 
 
-def _typed_key() -> SecretValue:
+def _typed_key(prompts: tuple[str, str] = ("Key (not shown): ", "Key again: ")) -> SecretValue:
     if not at_terminal():
         raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
-    first = SecretValue(checked_key(_hidden("Key (not shown): ")))
-    if _hidden("Key again: ") != first.reveal():
+    first = SecretValue(checked_key(_hidden(prompts[0])))
+    if _hidden(prompts[1]) != first.reveal():
         raise KeyStoreError("PROVIDER_KEYS_DIFFER")
     return first
+
+
+def save_new_key(name: str, address: str, prompts: tuple[str, str]) -> str:
+    """Ask for a new key and keep it for one address, which is returned. A saved key is never replaced here."""
+    store, bound = KeyStore(), bound_address(address)
+    if checked_name(name) in {item.name for item in store.names()}:
+        raise KeyStoreError("PROVIDER_KEY_ALREADY_SAVED")
+    store.save(name, _typed_key(prompts), bound)
+    return bound
 
 
 def _save(name: str, *, address: str | None) -> None:

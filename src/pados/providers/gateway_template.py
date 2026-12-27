@@ -123,6 +123,11 @@ def _checked(api: PublicApi, folder: Path) -> tuple[GatewayContract, ProviderSet
         raise SetupError(str(exc)) from None
 
 
+def preview(store: ProvidersSetupStore, api: PublicApi) -> tuple[GatewayContract, ProviderSettings]:
+    """What ``create`` would write, checked the same way. Nothing is written and nothing is contacted."""
+    return _checked(api, store.path.resolve().parent / FOLDER)
+
+
 def create(store: ProvidersSetupStore, api: PublicApi, *, expected_revision: int) -> ProvidersSetup:
     """Write the contract and the disabled entry. An entry that exists is never replaced."""
     folder = store.path.resolve().parent / FOLDER

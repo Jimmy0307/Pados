@@ -51,6 +51,16 @@ def _account() -> str:
     return pwd.getpwuid(os.getuid()).pw_name
 
 
+def answered(prompt: str) -> str:
+    """One line that a person typed at this terminal, for a choice in a menu. It agrees to nothing: that is ``confirmed``."""
+    if not _at_terminal():
+        raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
+    try:
+        return _typed(prompt).strip()
+    except OSError:
+        raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED") from None
+
+
 def confirmed(prompt: str, expected: str) -> str:
     """The OS account of the person who typed ``expected`` at this terminal."""
     if not _at_terminal():
