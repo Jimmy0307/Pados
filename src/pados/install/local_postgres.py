@@ -257,14 +257,10 @@ class Cluster:
             raise PostgresError("POSTGRES_OTHER_VERSION_PRESENT", ",".join(older))
         self.data.parent.mkdir(parents=True, exist_ok=True)
         self._remove_unfinished()
-        staging = self.data.parent / f"new-{secrets.token_hex(4)}"
+        staging = self._new_staging()
         superuser = secrets.token_urlsafe(32)  # used for the next seconds only and never stored
         secret_file = staging.with_name(staging.name + ".key")
         try:
-            # For the account itself, whatever the folder above allows. PostgreSQL gives up the rights of an administrator before it opens
-            # a file, and what a program with these rights makes can belong to the group of administrators alone.
-            make_private_directory(staging)
-            mark_staging(staging)
             with os.fdopen(create_private_file(secret_file), "w", encoding="ascii") as handle:
                 handle.write(superuser + "\n")
             status = self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
@@ -288,6 +284,19 @@ class Cluster:
         except BaseException:
             self._discard(staging)
             raise
+
+    def _new_staging(self) -> Path:
+        """A folder that this run made, with its mark. Under a name in use, by whoever, nothing is made or marked."""
+        while True:
+            staging = self.data.parent / f"new-{secrets.token_hex(4)}"
+            if any(os.path.lexists(staging.with_name(staging.name + end)) for end in ("", ".key", _STAGING_MARK)):
+                continue
+            # For the account itself, whatever the folder above allows. PostgreSQL gives up the rights of an administrator before it opens
+            # a file, and what a program with these rights makes can belong to the group of administrators alone.
+            with contextlib.suppress(FileExistsError):
+                make_private_directory(staging, exist_ok=False)
+                mark_staging(staging)
+                return staging
 
     def _remove_unfinished(self) -> None:
         """What a killed ``create`` left beside the place of the cluster: a server that may run, its files, its first key."""
