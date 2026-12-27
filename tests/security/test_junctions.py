@@ -22,7 +22,6 @@ from pados.dev_factory.tree import Repository
 from pados.execution import contained_program
 from pados.identity import long_paths
 from pados.packs.document_intelligence import engine_bundle
-from pados.project_knowledge import upload_marks
 from pados.packs.ocr import engines
 from pados.project_knowledge import upload_marks
 from pados.release import package
