@@ -1,7 +1,7 @@
 # P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
 
-Status: **closed for commit 3cdf5a3** (`3cdf5a312278966a2ce6bc5c2269d354077c13a6`), and before for c00412e. The cause is proved and changed. The
-complete acceptance passed for both commits on the development computer and on a hosted Windows Server. See [the runs](#the-complete-acceptance-runs),
+Status: **closed for commit 692006f** (`692006fae8c6f90efcb634bb450dddb50c3f5bce`), and before for 6f418f1, 3cdf5a3 and c00412e. The cause is proved and changed. The
+complete acceptance passed for these commits on the development computer and on a hosted Windows Server. See [the runs](#the-complete-acceptance-runs),
 [the twelve points of the order](#the-twelve-points-of-the-order) and [what is not covered](#not-covered).
 
 ## What happened
@@ -201,6 +201,13 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | 6f418f1, Thai and Korean letters, second | failed at step 3 | the name given to the run made the data folder longer than the 97 characters that are allowed; the setup refused it, as it should; evidence `0d06033d02ae3d96314c9c7a4850efccf501f4f6a47fe39e04dcb275ef822d96` |
 | 6f418f1, Thai and Korean letters, third | 28 of 28 passed | the same setup, the acceptance of e73b535e; 2,812 s; evidence `08d4514e74e447dff3ab96897f9a2fbc09e350ac1171ded2f6e02076dd408c15` |
 | 6f418f1, hosted Windows Server, run 51927373285 | 28 of 28 passed | standard account without administrator rights; built there from the same commit |
+| 304d937, hosted Windows Server, run 52040360366 | the acceptance was not reached | two tests of the setup failed before it, both faults of the tests: `WScript.Shell` cannot save a name with Chinese letters on an English Windows, and a program that Git Bash starts as administrator has `SeRestorePrivilege` switched on, so a rule that forbids a deletion did not hold. Both shown on the hosted Windows (run 52054122646) and changed in 9b5c0f7 |
+| 9b5c0f7, complete run | stopped by hand in step 1 | the hosted export check had just taken the name of a variable in a test helper for a secret; no secret was there. Changed in 781019d |
+| 781019d, complete run | **failed** at step 25 of 28 | the acceptance: it still asked that the uninstaller deletes the data and only then finds a file in use. Since 73c4f665 it looks first and touches nothing. The message was true: the data was there until the clean-up of the acceptance deleted it. **The criterion was changed** in 692006f, to two cases: a file in use from the start leaves data and keys whole; a file taken while the data goes is named, and the data is said to be deleted |
+| 692006f, complete run | 28 of 28 passed | plain English folder; it built the older and the broken version itself; 3,164 s; evidence `97b1df1cf35c73fde534c71f589a5cbdc3a88d48e17fbd4007aaef71ea99dd32` |
+| 692006f, three at once | 28 of 28 passed, all three | blanks; Chinese characters; both, with the longest data folder (97 characters); 3,170 to 3,223 s; evidence `c630742494cf3295d06837e64a310ac26c67ed1491480d4cdd94e02187cfc6ed`, `178636bc602f5d48627dc4323b4479dbdf62d933b2357d7b8fbd8d47dbbb9642`, `642d58da80bf81d2ba8fe75e123ddc8b521d562d6db0d32d7be53c976ba9dd0a` |
+| 692006f, Thai and Korean letters | 28 of 28 passed | data folder of 97 characters; 2,891 s; evidence `e335196f670844ea4e47718461379eb28ac91a891900547e6600bc8c2cce59bc` |
+| 692006f, hosted Windows Server (build 26100), run 52064374427 | 28 of 28 passed | standard account without administrator rights; built there from the same commit; 390 tests of the setup and 84 of the database before it, none failed or skipped; evidence `dfc4b253931e0d64e76ba4d0aab92eec7143568d940c057e4d6a3b5513be5ab6` |
 
 **What the runs of 3cdf5a3 show, and what not.** All five local runs used the one setup of the table under [Proof](#proof), one after the other
 in the order above, with no other work on the computer; the three at once started within 27 milliseconds. No step was left out and no run was
@@ -498,6 +505,19 @@ The complete acceptance of 3cdf5a3 has these changes and the three new steps.
   program of the same account can make one.
 
 ## Proof
+
+**692006f** (`692006fae8c6f90efcb634bb450dddb50c3f5bce`), from a clean checkout, built on the development computer:
+
+| File | Size | SHA-256 |
+|---|---|---|
+| Setup | 81,075,019 bytes | `0f8c5a7bb70a8efdf0ec39edb3ac2d8a4894bedeb509dd62924fe5b91081e22e` |
+| Portable ZIP | 125,762,092 bytes | `f87f6d61346654b8c585d2fc67388e1d661ab2d2bf97e682b0e8ecf599e77127` |
+| SBOM | 50,582 bytes | `dd4124d621900d78b82c045173a1773362a276bcd78006bb883114e78088dd18` |
+
+Three starts of it at the same moment on one folder answered 2, 2 and 0: one installed, two refused, nothing was left after the uninstallation
+(evidence `53adf6460672354a335667cbc310b95ff6939ea13c240aee4f54a594e6ad0592`). The Windows log has no event "Application Popup" 26 since the
+build began. The five local runs took this one setup, and no run was repeated. While the complete run of 781019d was at work the Start menu
+program of Windows was restarted with the owner's consent, to free memory; that was before 692006f was built.
 
 **6f418f1**, from a clean checkout, built on the development computer; handed to the owner for trying on 2026-12-26:
 

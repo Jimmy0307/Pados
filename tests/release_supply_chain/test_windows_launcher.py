@@ -212,6 +212,12 @@ def test_the_limit_ends_the_whole_job_before_it_is_reported(program: Path) -> No
     assert [_end_of_a_grandchild(program, 6) for _ in range(3)] == [(True, 42)] * 3
 
 
+def _alive(program: Path) -> list[psutil.Process]:
+    """Windows still lists a program for an instant after its end, so only one that runs counts. Nothing is waited for."""
+    listed = [process for process in psutil.process_iter(["exe"]) if (process.info["exe"] or "").startswith(str(program))]
+    return [process for process in listed if process.is_running()]
+
+
 def _answered_before_the_limit(program: Path, seconds_more: int) -> subprocess.CompletedProcess[bytes]:
     """The child gives its answer before the limit and ends ``seconds_more`` after it. A slow machine gets a longer limit."""
     for limit in (3, 12, 48):
@@ -233,7 +239,7 @@ def test_a_program_that_hangs_after_its_answer_is_ended_without_a_second_answer(
     done = _answered_before_the_limit(program, 600)
     assert (json.loads(done.stdout), done.returncode) == ({"status": "RUNNING"}, 42)
     assert "PROGRAM_TIMED_OUT" in (program / "pados-start.log").read_text(encoding="utf-8")
-    assert not [process for process in psutil.process_iter(["exe"]) if (process.info["exe"] or "").startswith(str(program))]
+    assert not _alive(program)
 
 
 def test_a_child_that_goes_on_after_its_parent_is_left_alone(program: Path) -> None:
@@ -280,4 +286,4 @@ def test_without_a_job_of_its_own_the_door_starts_nothing(program: Path, tmp_pat
     door = builder.build(tmp_path / "door") / "pados-run.exe"
     done = made.run(door, "--root", str(program), "stop", "--json", STAND_IN="7")
     assert (done.returncode, json.loads(done.stdout)["code"]) == (41, "PROGRAM_NOT_STARTED"), done
-    assert not [process for process in psutil.process_iter(["exe"]) if (process.info["exe"] or "").startswith(str(program))]
+    assert not _alive(program)

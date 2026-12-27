@@ -2,7 +2,7 @@
 
 Every line needs a record (a CI run, an evidence file or a name with a date). A line that nobody checked stays open; it is not "passed".
 
-The ticks below are for the development build of commit 3cdf5a3, not for a published release. The records are in
+The ticks below are for the development build of commit 692006f, not for a published release. The records are in
 [the audit document](../audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md) (hashes, runs, limits). Another commit starts again with an empty list.
 
 ## Build
