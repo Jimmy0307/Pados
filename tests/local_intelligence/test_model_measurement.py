@@ -25,6 +25,7 @@ from pados.local_intelligence.measurement import (
     ollama_manifest_path,
 )
 from pados.local_intelligence.runtimes import RuntimeEndpoint
+from pados.model_measurements import ollama_store
 from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.hardware import AcceleratorRuntime
 from pados.resources.models import profile_from_capability
@@ -178,6 +179,33 @@ def test_refusals_name_their_reason_and_leave_no_report(world: Any, tmp_path: Pa
                                         "--models-dir", str(tmp_path / change["models"] if "models" in change else models)])
     assert done.exit_code == 1 and f"REFUSED {code}" in done.output
     assert not list(measurements_dir(settings).glob(f"*/{REPORT_FILE}"))
+
+
+@pytest.mark.parametrize(("moved", "named"), [("store", "store/models"), ("store/models", "store")])
+def test_the_folder_that_the_running_ollama_uses_is_found_beside_the_one_that_is_named(
+        world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: str, named: str) -> None:
+    settings, _, models = world
+    (tmp_path / moved).parent.mkdir(exist_ok=True)
+    models.rename(tmp_path / moved)
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / named))
+    monkeypatch.setattr(ollama_store, "running_folders", lambda: iter(()))
+    done = CLI.invoke(model.model_app, ["measure", "ollama-local", "qwen3:8b"])
+    assert done.exit_code == 0, done.output
+    assert len(reports(settings)) == 1
+
+
+def test_a_folder_beside_the_named_one_with_another_model_of_that_name_is_never_taken(
+        world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, _, models = world
+    (tmp_path / "store").mkdir()
+    models.rename(tmp_path / "store" / "models")
+    path = ollama_manifest_path(tmp_path / "store" / "models", "qwen3:8b")
+    path.write_bytes(path.read_bytes() + b" ")
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "store"))
+    monkeypatch.setattr(ollama_store, "running_folders", lambda: iter(()))
+    monkeypatch.setattr(ollama_store, "configured_folders", lambda: iter([tmp_path / "store"]))
+    done = CLI.invoke(model.model_app, ["measure", "ollama-local", "qwen3:8b"])
+    assert "REFUSED MODEL_STORE_NOT_FOUND" in done.output and not reports(settings)
 
 
 def test_a_manifest_that_is_not_the_served_one_is_refused(world: Any) -> None:

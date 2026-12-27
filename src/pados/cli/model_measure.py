@@ -19,6 +19,7 @@ from pados.local_intelligence.memory_phase import USED
 from pados.local_intelligence.measurement import UNKNOWN_LICENSE, MeasurementTarget, directory_name, measure
 from pados.local_intelligence.profile_builder import EvidenceRefused
 from pados.local_intelligence.runtimes import RuntimeEndpoint
+from pados.model_measurements.ollama_store import with_folder
 from pados.providers.diagnostics import ProviderDiagnostics
 from pados.providers.setup import GATEWAY_KIND, ProviderSettings
 from pados.runtime_plane.capacity import reservation_book
@@ -84,7 +85,7 @@ def model_measure(
     provider_id: ProviderArgument,
     model: Annotated[str, typer.Argument(help="The model name as the runtime lists it.")],
     license_spdx: Annotated[str, typer.Option("--license", help="SPDX id of the model's licence, for the record.")] = UNKNOWN_LICENSE,
-    models_dir: Annotated[Path | None, typer.Option("--models-dir", help="Ollama's model folder, if it is not the default.")] = None,
+    models_dir: Annotated[Path | None, typer.Option("--models-dir", help="Ollama's model folder, if PADOS does not find it.")] = None,
 ) -> None:
     """Measure a model that a local runtime already has. Takes minutes and uses the GPU alone. Authorizes nothing."""
     settings = get_settings()
@@ -93,6 +94,7 @@ def model_measure(
     try:
         item = provider_entry(settings, provider_id)
         target = measurement_target(item, model, models_dir)
+        target = target if models_dir else with_folder(target)
         demand = Demand(provider_id, model, "MEASUREMENT", hold_seconds=MEASURE_SECONDS, exclusive=True,
                         endpoint=item.endpoint)
         with book.reserve(demand, CancelToken()):
@@ -102,7 +104,7 @@ def model_measure(
                "next": f'pados model register "{report}" --profile-id {profile.profile_id}'})
     except (*_ERRORS, BenchmarkRefused, EvidenceRefused, ReservationRefused) as exc:
         if str(exc) == "MODEL_STORE_NOT_FOUND":
-            typer.echo("Ollama keeps this model in another folder. Name it with --models-dir.", err=True)
+            typer.echo("PADOS did not find the folder where Ollama keeps this model. Name it with --models-dir.", err=True)
         for line in _MEMORY_REFUSED.get(getattr(exc, "code", ""), ()):
             typer.echo(line, err=True)
         raise _refuse(exc) from None
