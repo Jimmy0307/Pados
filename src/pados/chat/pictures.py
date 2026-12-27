@@ -24,6 +24,7 @@ from pados.pictures.intake import Received, list_files, read_file, receive, rece
 from pados.runtime_plane import image_generation
 from pados.runtime_plane.calls import CallFailed
 from pados.runtime_plane.image_generation import Wish
+from pados.runtime_plane.plan import MODEL_NOT_OFFERED
 
 if TYPE_CHECKING:
     from pados.chat.service import ChatService
@@ -147,9 +148,14 @@ class ChatPictures:
             self.service.refuse(code)
 
         def still_there() -> None:
-            now, changed = self._maker(conversation["project_id"], level, provider_id)
-            if now is None or now.endpoint != item.endpoint:
-                raise CallFailed(changed)
+            """The rules of the moment it leaves: the level of the project may have been raised while it waited."""
+            with self.service.sessions() as session:
+                level_now = self.service.level(session, conversation["project_id"])
+            now, code = self._maker(conversation["project_id"], level_now, provider_id)
+            if now is None:
+                raise CallFailed(code)
+            if (now.endpoint, now.image_model) != (item.endpoint, item.image_model):
+                raise CallFailed(MODEL_NOT_OFFERED)
 
         try:
             picture, raw = image_generation.make(item, replace(wish, prompt=prompt), book=self.service.book,
