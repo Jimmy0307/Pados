@@ -55,6 +55,15 @@ def _is_excluded(relative_path: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(relative_path, pattern) for pattern in patterns)
 
 
+def _refuse_link(path: Path, project_root: Path) -> None:
+    """A junction or a symbolic link can lead to a folder that is not of the project."""
+    for place in (path, *path.parents):
+        if place == project_root:
+            return
+        if place.is_symlink() or place.is_junction():
+            raise ValueError(f"release validation failed: link in the project: {_relative(place, project_root)}")
+
+
 def _candidate_paths(project_root: Path, manifest: dict[str, Any]) -> list[Path]:
     paths: set[Path] = set()
     for root_name in manifest["include_roots"]:
@@ -70,6 +79,7 @@ def _candidate_paths(project_root: Path, manifest: dict[str, Any]) -> list[Path]
     for path in sorted(paths):
         relative_path = _relative(path, project_root)
         if not _is_excluded(relative_path, excluded):
+            _refuse_link(path, project_root)
             result.append(path)
     return result
 

@@ -22,6 +22,7 @@ from pados.dev_factory.tree import Repository
 from pados.execution import contained_program
 from pados.identity import long_paths
 from pados.packs.document_intelligence import engine_bundle
+from pados.packs.ocr import engines
 from pados.release import package
 from pados.release.supply_chain import SupplyChainError, deterministic_tar_gz
 from pados.retrieval import indexer
@@ -79,6 +80,60 @@ def test_the_engine_deletes_no_caches_outside_its_folder(tmp_path: Path, name: s
     assert (person / "__pycache__" / "mine.pyc").is_file()
 
 
+def _engine(at: Path) -> str:
+    """An installed engine with a cache that Python left in it; its digest."""
+    (at / "numpy" / "__pycache__").mkdir(parents=True)
+    (at / "numpy" / "one.py").write_text("ONE = 1", encoding="utf-8")
+    (at / "numpy" / "__pycache__" / "one.pyc").write_bytes(b"x")
+    return engine_bundle.tree_state(at).digest
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_only_what_is_proven_to_be_the_engine_loses_its_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: bool) -> None:
+    """The folder itself may be a junction: a person can have moved the engine to another disk. Another folder keeps everything."""
+    monkeypatch.setattr(engine_bundle, "MODULES", ())
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    place, person = tmp_path / "disk" / "engine", tmp_path / "person"
+    good, _ = _engine(place), _engine(person)
+    (person / "numpy" / "mine.txt").write_text("mine", encoding="utf-8")
+    wrong = tmp_path / "wrong"
+    _junction(wrong, person)
+    with pytest.raises(engine_bundle.EngineError, match="ENGINE_FILES_CHANGED"):
+        engine_bundle.activate(wrong, good)
+    assert (person / "numpy" / "__pycache__" / "one.pyc").is_file()
+    root = tmp_path / "engine" if moved else place
+    if moved:
+        _junction(root, place)
+    engine_bundle.activate(root, good)
+    assert engine_bundle.active(root) and not (place / "numpy" / "__pycache__").exists() and (place / "numpy" / "one.py").is_file()
+
+
+def test_the_engine_with_a_junction_for_a_cache_is_refused(tmp_path: Path, outside: Path) -> None:
+    good = _engine(tmp_path / "engine")
+    _junction(tmp_path / "engine" / "__pycache__", outside)
+    with pytest.raises(engine_bundle.EngineError, match="ENGINE_FILES_CHANGED"):
+        engine_bundle.activate(tmp_path / "engine", good)
+    assert _all(outside) == {"letter.md", "letter.py", "letter.txt"}
+
+
+def test_the_data_of_the_ocr_engine_is_copied_and_nothing_beside_it(tmp_path: Path, outside: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every container may read the copy. ``tessdata`` and ``configs`` may be junctions: large data is often moved to another disk."""
+    monkeypatch.setattr(contained_program, "cache_folder", lambda: tmp_path / "cache")
+    program, data = tmp_path / "engine" / "tesseract.exe", tmp_path / "disk" / "tessdata"
+    program.parent.mkdir()
+    program.write_bytes(b"MZ")
+    data.mkdir(parents=True)
+    (data / "eng.traineddata").write_bytes(b"eng")
+    (outside / "tsv").write_text("tessedit_create_tsv 1", encoding="utf-8")
+    _junction(data / "configs", outside)
+    _junction(program.parent / "tessdata", data)
+    argv = engines._contained_tesseract(engines.TesseractConfig(executable=program, engine_version="5"), ["eng"])
+    copy = Path(argv[0]).parent / argv[argv.index("--tessdata-dir") + 1]
+    assert argv[-1] == "tsv"
+    assert {path.relative_to(copy.resolve()).as_posix() for path in copy.resolve().rglob("*") if path.is_file()} == {
+        "eng.traineddata", "configs/tsv", contained_program._CONTENTS}
+
+
 def test_the_index_of_a_project_has_no_file_from_outside(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(indexer, "_validate_repository_root", lambda session, *, project_id, root: root)
     monkeypatch.setattr(indexer, "index_file", lambda session, *, project_id, root, path: path.relative_to(root).as_posix())
@@ -105,6 +160,20 @@ def test_a_release_has_no_file_from_outside(project: Path) -> None:
     os.rmdir(project / "docs" / "link")
     with tarfile.open(fileobj=io.BytesIO(deterministic_tar_gz(project, prefix="web", mtime=0))) as archive:
         assert archive.getnames() == ["web/docs", "web/docs/own.md", "web/own.md"]
+
+
+@pytest.mark.parametrize("given", [{"include_roots": ["docs"]}, {"include_roots": ["docs/inner"]}, {"include_files": ["docs/letter.md"]}])
+def test_a_release_whose_named_place_is_a_junction_is_refused(tmp_path: Path, outside: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              given: dict[str, list[str]]) -> None:
+    (outside / "inner").mkdir()
+    (outside / "inner" / "letter.md").write_text("private", encoding="utf-8")
+    _junction(tmp_path / "source" / "docs", outside)
+    manifest = {"include_roots": [], "include_files": [], "exclude_patterns": [], "required_paths": [], "artifact_name": "r.zip", **given}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(package, "_scan_secret", lambda path: pytest.fail(f"read {path.name}"))
+    with pytest.raises(ValueError, match="link in the project: docs"):
+        package.build_release(tmp_path / "source", output_path=tmp_path / "r.zip", manifest_path=tmp_path / "manifest.json")
+    assert not (tmp_path / "r.zip").exists()
 
 
 def test_a_reviewed_batch_with_a_junction_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
