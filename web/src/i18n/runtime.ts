@@ -20,7 +20,7 @@ export const runtimeEn = {
   "chat.delete.no": "Keep it",
   "chat.model": "Model",
   "chat.model.none": "No model may answer in this project yet.",
-  "chat.model.none.next": "Open Models: it shows the exact next step for each model.",
+  "chat.model.none.next": "On the computer that runs PADOS, open “Set up AI” in the start menu (or run pados ai setup): it goes through every step with you. Models shows the state of each model.",
   "chat.model.open": "Open Models",
   "chat.model.unusable": "Models that cannot be used here ({count})",
   "chat.model.measured": "measured on this computer",
@@ -154,7 +154,7 @@ export const runtimeEn = {
   "models.worker.UNAVAILABLE": "Not available",
   "models.worker.AUTH_REQUIRED": "Sign-in needed",
   "models.worker.DISABLED": "Switched off",
-  "models.operatorOnly": "Starting and stopping needs the control token above, or the command line.",
+  "models.operatorOnly": "On the computer that runs PADOS, open “Set up AI” in the start menu (or run pados ai setup): it makes a model ready step by step. Starting and stopping on this page needs the control token. Log out first, then choose “Use the control token instead”.",
 
   "usage.title": "AI capacity & usage",
   "usage.detail": "Who uses the GPU now, what each model used, and what it cost at the prices you entered.",
@@ -201,7 +201,7 @@ export const runtimeEn = {
   "usage.price.saved": "Price saved.",
   "usage.price.remove": "Remove price",
   "usage.price.invalid": "Enter a connection id, a model name, three letters for the currency and two numbers of at least 0.",
-  "usage.price.operatorOnly": "Entering a price needs the control token above.",
+  "usage.price.operatorOnly": "Entering a price needs the control token. Log out first, then choose “Use the control token instead”.",
 
   "providers.add": "Add a connection",
   "providers.add.id": "Connection id (small letters, digits, dot, dash)",
@@ -284,7 +284,7 @@ export const runtimeZhTW: Record<keyof typeof runtimeEn, string> = {
   "chat.delete.no": "保留",
   "chat.model": "模型",
   "chat.model.none": "目前沒有模型可以在這個專案回答。",
-  "chat.model.none.next": "開啟「模型管理」，那裡會顯示每個模型確切的下一步。",
+  "chat.model.none.next": "請在執行 PADOS 的電腦上，從開始功能表開啟「設定 AI」（或執行 pados ai setup），它會帶您完成每個步驟。「模型管理」會顯示每個模型的狀態。",
   "chat.model.open": "開啟模型管理",
   "chat.model.unusable": "無法在這裡使用的模型（{count}）",
   "chat.model.measured": "已在這台電腦測量",
@@ -418,7 +418,7 @@ export const runtimeZhTW: Record<keyof typeof runtimeEn, string> = {
   "models.worker.UNAVAILABLE": "無法使用",
   "models.worker.AUTH_REQUIRED": "需要登入",
   "models.worker.DISABLED": "已關閉",
-  "models.operatorOnly": "啟動和停止需要在上方輸入 control token，或使用命令列。",
+  "models.operatorOnly": "請在執行 PADOS 的電腦上，從開始功能表開啟「設定 AI」（或執行 pados ai setup），它會一步一步讓模型可以使用。在此頁面啟動和停止需要 control token：請先登出，再選「改用 control token」輸入。",
 
   "usage.title": "AI 容量與用量",
   "usage.detail": "目前誰在使用 GPU、每個模型用了多少，以及依您輸入的價格計算的費用。",
@@ -465,7 +465,7 @@ export const runtimeZhTW: Record<keyof typeof runtimeEn, string> = {
   "usage.price.saved": "價格已儲存。",
   "usage.price.remove": "移除價格",
   "usage.price.invalid": "請輸入連線代號、模型名稱、三個字母的幣別，以及兩個不小於 0 的數字。",
-  "usage.price.operatorOnly": "輸入價格需要在上方輸入 control token。",
+  "usage.price.operatorOnly": "輸入價格需要 control token：請先登出，再選「改用 control token」輸入。",
 
   "providers.add": "新增連線",
   "providers.add.id": "連線代號（小寫字母、數字、點、連字號）",

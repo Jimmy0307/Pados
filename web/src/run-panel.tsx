@@ -18,7 +18,7 @@ import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPh
 import { useLoad } from "./product-load";
 import { RunMemories } from "./run-memories";
 import { RunOutputs } from "./run-outputs";
-import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
+import { Blocked, Chip, Completed, Disabled, Failed, Loading, MarkdownPreview, Section } from "./product-ui";
 import { ResultDecision } from "./result-decision";
 import { EventName, ServerText, statusText } from "./status-label";
 import { codeText } from "./work-ui";
@@ -121,7 +121,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
   return <Section title={t("work.evidence")} testId="work-evidence">
     {evidence.loading && <Loading />}
     {Boolean(evidence.error) && <Failed error={evidence.error} onRetry={evidence.reload} />}
-    {draft && <div data-testid="summary-draft"><strong>{t("work.evidence.draft")}</strong><p className="product-draft">{draft}</p>
+    {draft && <div data-testid="summary-draft"><strong>{t("work.evidence.draft")}</strong><MarkdownPreview source={draft} />
       <p className="control-muted">{t("work.evidence.draftHelp")}</p></div>}
     {report && report.broken.length > 0 && <div className="product-broken" data-testid="broken-links"><strong>{t("work.evidence.broken")}</strong>
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}

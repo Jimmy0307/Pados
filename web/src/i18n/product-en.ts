@@ -161,7 +161,7 @@ export const productEn = {
   "error.SESSION": "This browser's session ended. Pair it again above.",
   "error.SESSION_SCOPE_DENIED": "A paired browser cannot do this: it is an operator-level change. Run it from a terminal on this computer with the control token (pados CLI).",
   "nav.providers": "AI models & connections",
-  "providers.operatorOnly": "Enabling a provider and changing its settings are operator actions: enter the control token above, or use the command line.",
+  "providers.operatorOnly": "On the computer that runs PADOS, open “Set up AI” in the start menu (or run pados ai setup): it connects a model with you. Enabling a provider and changing its settings on this page needs the control token. Log out first, then choose “Use the control token instead”.",
   "providers.title": "AI models & connections (Providers)",
   "providers.detail": "The local runtimes and enterprise gateways PADOS can reach, and which of their models may run governed work.",
   "providers.rule.title": "Reachable is not the same as usable",

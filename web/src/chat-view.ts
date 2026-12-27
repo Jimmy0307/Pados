@@ -62,7 +62,19 @@ export function workDraft(question: string, answer: string, t: Translate): { tit
 
 /** A cost as stored, without the zeros at its end. */
 export function amount(cost: string): string {
-  return cost.includes(".") ? cost.replace(/\.?0+$/, "") : cost;
+  const written = withoutExponent(cost);
+  return written.includes(".") ? written.replace(/\.?0+$/, "") : written;
+}
+
+/** "0E-10" or "1.5E-7", as the database writes a very small number, with its digits only. */
+function withoutExponent(cost: string): string {
+  const found = /^(\d+)(?:\.(\d+))?E([+-]?\d{1,3})$/i.exec(cost);
+  if (!found) return cost;
+  const [whole, part, exponent] = [found[1], found[2] ?? "", Number(found[3])];
+  const digits = (whole + part).padEnd(whole.length + exponent, "0");
+  const point = whole.length + exponent;
+  const text = point > 0 ? `${digits.slice(0, point)}.${digits.slice(point)}` : `0.${"0".repeat(-point)}${digits}`;
+  return text.replace(/^0+(?=\d)/, "").replace(/\.$/, "");
 }
 
 export function usageText(usage: ChatUsage | null, t: Translate): string {

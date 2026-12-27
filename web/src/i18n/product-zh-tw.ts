@@ -163,7 +163,7 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "error.SESSION": "這個瀏覽器的工作階段已結束。請在上方重新配對。",
   "error.SESSION_SCOPE_DENIED": "已配對的瀏覽器不能執行這項操作（屬於管理層級的設定）。請在這台電腦的終端機用 Control Token（pados CLI）執行。",
   "nav.providers": "AI 模型與連線 (Providers)",
-  "providers.operatorOnly": "啟用連線與修改設定屬於管理者操作：請在上方輸入 control token，或使用命令列。",
+  "providers.operatorOnly": "請在執行 PADOS 的電腦上，從開始功能表開啟「設定 AI」（或執行 pados ai setup），它會帶您連接模型。在此頁面啟用連線與修改設定需要 control token：請先登出，再選「改用 control token」輸入。",
   "providers.title": "AI 模型與連線 (Providers)",
   "providers.detail": "PADOS 可以連線的本機執行環境與企業閘道，以及其中哪些模型可以執行受治理的工作。",
   "providers.rule.title": "可連線 ≠ 可用於受治理的工作",

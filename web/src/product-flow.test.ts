@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The product work loop's pure logic: the deterministic plan, the captured root goal, the probe's evidence, the run
 // phase, the decision state (never "accepted" without a recorded APPROVE), and plain-language failures.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
@@ -8,6 +10,7 @@ import { RequestKeys,
   canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
   isDraftRun, isKindRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId,
 } from "./product-flow";
+import { MarkdownPreview } from "./product-ui";
 
 describe("i18n", () => {
   it("defaults to Traditional Chinese, with every key in both languages", () => {
@@ -17,6 +20,19 @@ describe("i18n", () => {
     expect(translate("zh-TW", "lang.switch")).toBe("中文 / English");
     expect(translate("zh-TW", "projects.created", { name: "示範" })).toBe("已建立專案 示範。");
     expect(translate("en", "work.run.progress", { current: 1 })).toBe("Iteration 1 of at most {max}");
+  });
+
+  it("never sends a person who is paired to a field that only an unpaired page shows", () => {
+    for (const key of ["providers.operatorOnly", "models.operatorOnly", "measure.operatorOnly", "spending.operatorOnly", "usage.price.operatorOnly"] as const) {
+      expect(translate("zh-TW", key)).not.toMatch(/上方/);
+      expect(translate("en", key)).not.toMatch(/\babove\b/);
+      expect(translate("zh-TW", key)).toMatch(/登出/);
+      expect(translate("en", key)).toMatch(/log out/i);
+    }
+    for (const key of ["providers.operatorOnly", "models.operatorOnly", "measure.operatorOnly"] as const) {
+      expect(translate("zh-TW", key)).toContain("「設定 AI」");
+      expect(translate("en", key)).toContain("Set up AI");
+    }
   });
 
   it("translates every message", () => {
@@ -126,6 +142,19 @@ describe("markdown preview", () => {
     const blocks = markdownBlocks("before\n| a \\| b | c |\n| --- | :-: |\n| \\<x\\> |  |\n| --- | --- |\nafter\n| no table |");
     expect(blocks[1]).toEqual({ kind: "table", head: [cell("a | b"), cell("c")], rows: [[cell("<x>"), cell("")], [cell("---"), cell("---")]] });
     expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "table", "paragraph"]);
+  });
+
+  it("reads bold words, also with a link inside, and leaves every other star", () => {
+    const text = (value: string) => ({ kind: "text", text: value });
+    const parts = (line: string) => markdownBlocks(line)[0];
+    expect(parts("這是**重點**，很**清楚**。")).toEqual({ kind: "paragraph", parts: [text("這是"), { kind: "bold", parts: [text("重點")] }, text("，很"), { kind: "bold", parts: [text("清楚")] }, text("。")] });
+    expect(parts("- **[說明](README.md):** 請看")).toEqual({ kind: "item", parts: [{ kind: "bold", parts: [{ kind: "link", text: "說明", target: "README.md", relative: true }, text(":")] }, text(" 請看")] });
+    expect(parts("[**a**](b.md)")).toEqual({ kind: "paragraph", parts: [{ kind: "link", text: "a", target: "b.md", relative: true }] });
+    for (const line of ["2 ** 3 ** 4", "an open **star", "`a**b**c`", "****"]) expect(parts(line)).toEqual({ kind: "paragraph", parts: [text(line)] });
+    expect(parts("\\**no\\**")).toEqual({ kind: "paragraph", parts: [text("**no**")] });
+    expect(markdownBlocks("```\n**code**\n```")).toEqual([{ kind: "code", text: "**code**" }]);
+    const shown = renderToStaticMarkup(createElement(MarkdownPreview, { source: "**<img src=x onerror=alert(1)>**" }));
+    expect(shown).toContain("<strong><span>&lt;img src=x onerror=alert(1)&gt;</span></strong>");
   });
 
   it("keeps the place that a refused table names", () => {

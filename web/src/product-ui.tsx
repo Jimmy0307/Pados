@@ -59,6 +59,7 @@ export function Empty({ messageKey }: { messageKey: MessageKey }): ReactElement 
 
 function Inline({ parts }: { parts: InlinePart[] }): ReactElement {
   return <>{parts.map((part, index) => part.kind === "text" ? <span key={index}>{part.text}</span>
+    : part.kind === "bold" ? <strong key={index}><Inline parts={part.parts} /></strong>
     : <span key={index} className={`product-md-link${part.relative ? " product-md-relative" : ""}`} title={part.target}>{part.text} <small>({part.target})</small></span>)}</>;
 }
 

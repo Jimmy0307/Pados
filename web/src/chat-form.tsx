@@ -26,7 +26,7 @@ const keyOf = (model: ChatModel) => `${model.provider_id}|${model.model_ref}`;
 export type ChatFormProps = {
   auth: ControlAuth; projectId: string; classification: string; models: ChatModel[]; busy: boolean; blocked: boolean;
   onSend: (ask: Ask) => Promise<boolean>; onChoice: (choice: ModelChoice | null, changed: boolean) => void; onOpenModels: () => void;
-  onCloud: (ask: CloudAsk) => void; pictures: PictureDesk; usedPictures: string[]; onChecked: () => void;
+  onCloud: (ask: CloudAsk, onSent: () => void) => void; pictures: PictureDesk; usedPictures: string[]; onChecked: () => void;
 };
 
 export function ChatForm({ auth, projectId, classification, models, busy, blocked, onSend, onChoice, onOpenModels, onCloud, pictures, usedPictures, onChecked }: ChatFormProps): ReactElement {
@@ -52,6 +52,9 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
     if (!ready || !choice || !await onSend({ question: question.trim(), pictures: pictures.chosen, choice })) return;
+    sent();
+  }
+  function sent(): void {
     setQuestion((now) => now === question ? "" : now); // what was typed meanwhile stays
     pictures.clear();
   }
@@ -63,7 +66,7 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
       value={question} onKeyDown={onKey} onChange={(event) => setQuestion(event.target.value)} /></label>
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={!ready}>{t(busy ? "chat.sending" : "chat.send")}</button>
       <button className="control-button" type="button" disabled={!typed} onClick={() => onCloud({ question: question.trim(), pictures: pictures.chosen, mode, documents: mode === "SELECTED" ? documents : [],
-        knowledge_documents: mode === "SELECTED" ? knowledge : [], task })}>{t("cloud.open")}</button></div>
+        knowledge_documents: mode === "SELECTED" ? knowledge : [], task }, sent)}>{t("cloud.open")}</button></div>
     <PictureTray auth={auth} projectId={projectId} desk={pictures} used={usedPictures} model={model} blocked={busy || blocked} onChecked={onChecked} />
     <div className="provider-form" onChange={() => setChanged(true)}>
       <label>{t("chat.model")}<select className="control-input" name="chat-model" value={model ? keyOf(model) : ""} onChange={(event) => setPicked(event.target.value)}>

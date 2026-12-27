@@ -145,11 +145,33 @@ test("a cloud offer sends nothing until the person agrees to exactly this one", 
   await expect(send).toBeDisabled();
   expect(await noSideScroll(page)).toBe(true);
   expect(paths(writes)).toEqual(["POST /control/chat/conversations", "POST /control/chat/conversations/c1/cloud-offer"]);
+  const [label, box] = [await shown.locator(".chat-check").boundingBox(), await shown.getByRole("checkbox").boundingBox()];
+  expect(box!.width).toBeLessThan(30);  // beside its text, not in a wide field of its own
+  expect(box!.x - label!.x).toBeLessThan(30);
   await shown.getByRole("checkbox").check();
   await send.click();
   await expect.poll(() => writes.length).toBe(3);
   expect(writes[2].postDataJSON()).toMatchObject({ question: "Why?", offer_id: offer.offer_id, message_id: null });
   await expect(page.getByTestId("cloud-panel")).toHaveCount(0);
+  await expect(page.locator("textarea[name=question]")).toHaveValue("");  // it was sent, so nothing is unsaved
+});
+
+test("what was typed after a cloud offer was opened stays when the question is sent", async ({ page }) => {
+  const conversation = { id: "c1", project_id: projectId, title: "x" };
+  await openCenter(page, [], { "GET /control/chat/models": { classification: "INTERNAL", models: [gateway] }, "GET /control/chat/conversations": { conversations: [] },
+    "POST /control/chat/conversations": { conversation }, "GET /control/chat/conversations/c1": { conversation, messages: [] },
+    "POST /control/chat/conversations/c1/cloud-offer": { offers: [offer], reasons: ["NO_LOCAL_MODEL"], refusal: null, local: [], classification: "INTERNAL" },
+    "POST /control/chat/conversations/c1/cloud-approval": { message: {} } });
+  await visit(page, "AI 對話");
+  const question = page.locator("textarea[name=question]");
+  await question.fill("Why?");
+  await page.getByRole("button", { name: "本機無法回答？查看雲端選項" }).click();
+  const shown = page.getByTestId("cloud-offer-acme");
+  await question.fill("Another question");
+  await shown.getByRole("checkbox").check();
+  await shown.getByRole("button", { name: "送出這一個問題" }).click();
+  await expect(page.getByTestId("cloud-panel")).toHaveCount(0);
+  await expect(question).toHaveValue("Another question");
 });
 
 test("a cloud API is added from its address and the name of its key", async ({ page }) => {

@@ -134,9 +134,11 @@ export type MarkdownBlock =
   | { kind: "item"; parts: InlinePart[] }
   | { kind: "code"; text: string }
   | { kind: "table"; head: InlinePart[][]; rows: InlinePart[][][] };
-export type InlinePart = { kind: "text"; text: string } | { kind: "link"; text: string; target: string; relative: boolean };
+export type InlinePart = { kind: "text"; text: string } | { kind: "bold"; parts: InlinePart[] } | { kind: "link"; text: string; target: string; relative: boolean };
 
-const LINK = /!?\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)/g;
+// Groups 1 and 2: a link. Group 3: bold words. Neither: `code`, which keeps its stars.
+const INLINE = /!?\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)|`[^`\n]*`|(?<![\\*])\*\*(?=[^\s*])(.{1,2000}?)(?<=[^\s\\])\*\*/g;
+const BOLD_MARKS = /\*\*([^*]+)\*\*/g;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 /** A backslash before a sign means the sign itself (CommonMark). */
@@ -151,11 +153,13 @@ function cellsOf(line: string): InlinePart[][] {
 export function inlineParts(line: string): InlinePart[] {
   const parts: InlinePart[] = [];
   let last = 0;
-  for (const match of line.matchAll(LINK)) {
+  for (const match of line.matchAll(INLINE)) {
     const index = match.index ?? 0;
-    if (index > last) parts.push({ kind: "text", text: plain(line.slice(last, index)) });
     const target = match[2];
-    parts.push({ kind: "link", text: match[1] || target, target, relative: !SCHEME.test(target) && !target.startsWith("#") && !target.startsWith("//") });
+    if (!target && !match[3]) continue; // code stays in the text around it
+    if (index > last) parts.push({ kind: "text", text: plain(line.slice(last, index)) });
+    if (match[3]) parts.push({ kind: "bold", parts: inlineParts(match[3]) });
+    else parts.push({ kind: "link", text: match[1].replace(BOLD_MARKS, "$1") || target, target, relative: !SCHEME.test(target) && !target.startsWith("#") && !target.startsWith("//") });
     last = index + match[0].length;
   }
   if (last < line.length) parts.push({ kind: "text", text: plain(line.slice(last)) });

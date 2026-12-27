@@ -94,6 +94,7 @@ describe("a message", () => {
     expect(reasonKey("RUNTIME_VERSION_NOT_MEASURED")).toBe("providers.code.RUNTIME_VERSION_NOT_MEASURED");
     expect(Array.from(titleFrom("字".repeat(80)))).toHaveLength(61);
     expect([amount("0.0016100000"), amount("12.000"), amount("0.0"), amount("100")]).toEqual(["0.00161", "12", "0", "100"]);
+    expect([amount("0E-10"), amount("0E+2"), amount("1.50E-7"), amount("3E-8"), amount("1.2E+3")]).toEqual(["0", "0", "0.00000015", "0.00000003", "1200"]);
     const draft = workDraft("Fix the link", "x".repeat(5000), t);
     expect(draft.text).toHaveLength(1600);
     expect(draft.text).toContain("Unverified model output");

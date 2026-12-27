@@ -109,7 +109,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState("");
-  const [cloud, setCloud] = useState<{ conversationId: string; request: CloudRequest; found: CloudOffers } | null>(null);
+  const [cloud, setCloud] = useState<{ conversationId: string; request: CloudRequest; found: CloudOffers; onSent?: () => void } | null>(null);
   const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
   // A failed read has no data: what is on the page stays, and so does a running answer.
   useEffect(() => { if (saved.data) setMessages((now) => mergeSaved(now, saved.data?.messages ?? [])); }, [saved.data]);
@@ -171,7 +171,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     } catch (failure) { failed(failure); } finally { setBusy(false); }
   }
   // Looking sends nothing to anybody; only the button inside the offer does.
-  async function lookAtCloud(request: CloudRequest): Promise<void> {
+  async function lookAtCloud(request: CloudRequest, onSent?: () => void): Promise<void> {
     setBusy(true);
     setError(null);
     setCloud(null);
@@ -179,7 +179,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     try {
       target ??= (await createConversation(auth, projectId, titleFrom(request.question))).conversation.id;
       if (!conversationId) onUnused(target);
-      setCloud({ conversationId: target, request, found: await cloudOffers(auth, target, request) });
+      setCloud({ conversationId: target, request, found: await cloudOffers(auth, target, request), onSent });
     } catch (failure) { failed(failure); } finally { setBusy(false); }
   }
   async function approve(offer: CloudOffer): Promise<void> {
@@ -190,6 +190,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
       await approveCloud(auth, cloud.conversationId, cloud.request, offer.offer_id, keyFor(JSON.stringify([offer.offer_id, cloud.request])));
       setAttempt(null);
       setCloud(null);
+      cloud.onSent?.();
       if (cloud.conversationId === unused) onUnused(null);
       if (cloud.conversationId !== conversationId) onStarted(cloud.conversationId);
       else saved.reload();
@@ -249,6 +250,6 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     {cloud && <CloudPanel found={cloud.found} busy={busy} onApprove={(offer) => void approve(offer)} onClose={() => setCloud(null)} />}
     {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active) || drafting || full} onSend={send} pictures={pictures} usedPictures={usedPictures} onChecked={onChecked}
       onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels}
-      onCloud={(ask) => void lookAtCloud({ ...ask, message_id: null })} />}
+      onCloud={(ask, onSent) => void lookAtCloud({ ...ask, message_id: null }, onSent)} />}
   </Section>;
 }
