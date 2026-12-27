@@ -105,14 +105,31 @@ test('after the guided AI setup PADOS restarts only when Core says that the pers
   assert.match(setup, /CAN_RESTART = "PADOS_CLI_CAN_RESTART"/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'commands', 'ai.js'), 'utf8'), /PADOS_CLI_CAN_RESTART: '1'/);
   const done = [];
-  const steps = { down: async () => { done.push('down'); return 0; }, up: async () => { done.push('up'); return 0; } };
+  const steps = { running: () => true, down: async () => { done.push('down'); return 0; }, up: async () => { done.push('up'); return 0; } };
   assert.equal(await restart({}, steps), 0);
   assert.deepEqual(done, ['down', 'up']);
   await assert.rejects(restart({}, { ...steps, down: async () => { throw new PadosError('PADOS_BUSY'); } }), /./);
   assert.deepEqual(done, ['down', 'up'], 'a refused stop starts nothing');
+  await assert.rejects(restart({}, { ...steps, up: async () => { throw new PadosError('PORT_IN_USE'); } }), (error) => {
+    assert.equal(error.code, 'PORT_IN_USE');
+    assert.match(error.message, /PADOS is stopped and did not start again.*PADOS 已停止/s);
+    assert.match(error.action, /Start menu.*pados up.*開始功能表/s);
+    return true;
+  });
   const early = runCli(['ai', 'setup'], { PADOS_HOME: path.join(tempDir(), 'home') });
   assert.equal(early.status, 1);
   assert.match(early.stderr, /has not been initialized/);
+});
+
+test('the guided AI setup does not start a PADOS that was not running', async () => {
+  const { restart, startEnv } = require('../lib/commands/ai');
+  const home = path.join(tempDir(), 'home');
+  assert.deepEqual(startEnv({ home }), {}, 'then Core does not offer a restart');
+  const done = [];
+  const step = (name) => async () => { done.push(name); return 0; };
+  assert.equal(await restart({ home }, { running: () => false, down: step('down'), up: step('up'), say: (text) => done.push(text) }), 0);
+  assert.equal(done.length, 1);
+  assert.match(done[0], /was not running.*沒有在執行/s);
 });
 
 test('an installed runtime never works in its program directory', () => {
