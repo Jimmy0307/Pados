@@ -28,6 +28,7 @@ from pados.release.secret_scan import scan_text
 BRANCH_PREFIX = "pados-factory"
 MAX_DIFF_CHARS = 60_000
 MAX_PATH = 400
+MAX_POINTER_BYTES = 64 * 1024
 MAX_EXPORT_BYTES = 2 * 1024**3
 _FILE, _PROGRAM, _LINK, _MODULE = "100644", "100755", "120000", "160000"
 _CONFIG = ("safe.bareRepository=explicit", "log.showSignature=false", "core.hooksPath=/dev/null/none", "core.fsmonitor=false", "core.quotepath=false", "core.protectNTFS=true",
@@ -284,11 +285,22 @@ def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def _pointer(path: Path) -> str:
+    """The text of a ``.git`` file. A link, or a file with a second name, can be any file of this computer: it is not read."""
+    seen = os.lstat(path)
+    if is_link(path) or not stat.S_ISREG(seen.st_mode):
+        return ""
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino) != (seen.st_dev, seen.st_ino) or opened.st_nlink != 1:
+            return ""
+        return stream.read(MAX_POINTER_BYTES).decode("utf-8")
+
+
 def project_folders(root: Path) -> tuple[Path, ...]:
     """``root`` and, when it is a linked worktree, the checkout it belongs to. Read from the files; Git is not started."""
-    pointer = root / ".git"
     try:
-        said = pointer.read_text(encoding="utf-8").removeprefix("gitdir:").strip() if pointer.is_file() else ""
+        said = _pointer(root / ".git").removeprefix("gitdir:").strip()
         if not said or said.startswith(("//", "\\\\")):
             return (root,)
         main = next((item.parent for item in (root / said).parents if item.name.lower() == ".git"), None)
