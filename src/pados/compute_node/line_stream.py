@@ -108,8 +108,14 @@ def _error_code(response: http.client.HTTPResponse) -> str:
     return f"BACKEND_HTTP_{response.status}"
 
 
+def _go_on(stop: CancelToken) -> None:
+    if stop.cancelled:
+        raise ConnectionAbortedError("STOPPED")
+
+
 def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_seconds: float, cancel: CancelToken,
-               credential: SecretValue | None = None, on_sent: Callable[[], None] = lambda: None) -> Iterator[bytes]:
+               credential: SecretValue | None = None, on_sent: Callable[[], None] = lambda: None,
+               accept: str = "text/event-stream, application/x-ndjson") -> Iterator[bytes]:
     """The lines of the answer. ``timeout_seconds`` bounds the WHOLE call, not one read.
 
     ``on_sent`` runs when the connection stands and the request leaves: before that, nothing reached the runtime.
@@ -117,7 +123,7 @@ def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_sec
     Raises ``BackendError``: the token's reason when the call was stopped, otherwise a closed transport code."""
     connection, prefix = _connection(endpoint)
     stop = CancelToken(cancel)  # the deadline ends this call only; the caller may still ask another model
-    headers = {"content-type": "application/json", "accept": "text/event-stream, application/x-ndjson"}
+    headers = {"content-type": "application/json", "accept": accept}
     if credential is not None:
         headers["authorization"] = f"Bearer {credential.reveal()}"
     deadline = threading.Timer(timeout_seconds, stop.cancel, (BACKEND_TIMEOUT,))
@@ -125,8 +131,10 @@ def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_sec
     deadline.start()
     opened: socket.socket | None = None
     try:
+        _go_on(stop)
         connection.connect()
         opened = connection.sock
+        _go_on(stop)  # connecting takes seconds, and nothing was sent yet
         connection.sock = _StoppableSocket(opened, stop)  # the deadline above ends a silent runtime
         on_sent()
         connection.request("POST", prefix + path, json.dumps(body).encode("utf-8"), headers)
@@ -154,7 +162,7 @@ def post_json(url: str, body: Mapping[str, Any], *, timeout_seconds: float, canc
     """One JSON answer from ``url``, stoppable like ``post_lines``. None when the answer is not JSON."""
     parsed = urlsplit(url)
     lines = post_lines(urlunsplit((parsed.scheme, parsed.netloc, "", "", "")), parsed.path, body,
-                       timeout_seconds=timeout_seconds, cancel=cancel, credential=credential)
+                       timeout_seconds=timeout_seconds, cancel=cancel, credential=credential, accept="application/json")
     try:
         return json.loads(b"".join(lines))
     except ValueError:
