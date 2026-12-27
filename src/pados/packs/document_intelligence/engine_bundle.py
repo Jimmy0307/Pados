@@ -139,9 +139,9 @@ def activate(root: Path, expected: str) -> None:
             return
         writes_caches = sys.dont_write_bytecode
         try:
-            _drop_caches(root)
             if tree_state(root).digest != expected:
                 raise EngineError("ENGINE_FILES_CHANGED")
+            _drop_caches(root)  # only now: ``root`` may lead to another disk, and in a folder that is not the engine nothing is deleted
             sys.dont_write_bytecode = True
             sys.path.append(str(root))
             importlib.invalidate_caches()
