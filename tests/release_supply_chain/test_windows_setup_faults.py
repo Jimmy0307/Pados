@@ -18,6 +18,7 @@ from typing import BinaryIO
 import psutil
 import pytest
 
+from tests.install.privileges import rights_count
 from tests.release_supply_chain import windows_program
 from tests.release_supply_chain.test_windows_setup_runs import (
     FOLDERS,
@@ -462,7 +463,8 @@ def test_an_uninstallation_that_left_a_part_says_so_and_can_be_repeated(one: Ins
     for path, right in ((folder, "DC"), (folder / "version.txt", "DE")):
         subprocess.run(["icacls", str(path), "/deny", f"{everybody}:({right})"], capture_output=True, check=True)
     try:
-        assert one.uninstall() == 2 and re.search("[:：] ?node$", one.reason(5), re.MULTILINE) and one.registered(), one.reason(5)
+        with rights_count():
+            assert one.uninstall() == 2 and re.search("[:：] ?node$", one.reason(5), re.MULTILINE) and one.registered(), one.reason(5)
         assert not (one.program / "cli").exists()
     finally:
         for path in (folder, folder / "version.txt"):
