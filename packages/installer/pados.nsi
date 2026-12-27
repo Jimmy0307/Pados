@@ -177,8 +177,8 @@ Function .onInit
   StrCpy $Autostart 0
   StrCpy $LinkFile "$SMSTARTUP\$AppId.lnk"
   Call WhoseLink
-  ${If} $LinkOwner == "ours"
-  ${OrIf} $LinkOwner == "gone"
+  ${If} $LinkOwner != ""
+  ${AndIf} $LinkOwner != "other"  ; also one that another program holds now: WriteLink asks again whose it is
     StrCpy $Autostart 1
   ${EndIf}
   ClearErrors

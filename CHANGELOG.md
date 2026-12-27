@@ -219,6 +219,7 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   now, and one with an `install.txt` of another program. What is left of an earlier PADOS can still be repaired.
 - **Fixed:** an entry in the Start menu or in "Startup" that leads to a missing `uninstall.exe` was taken for an old one of PADOS and deleted.
   It must lead to the place where Windows says that PADOS was.
+- **Fixed:** an upgrade switched the start with Windows off when another program held that entry for the moment in which the setup began.
 - **Fixed:** the setup called a disk full that has more free space than 2,000,000,000 MB, as a network share can report.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.

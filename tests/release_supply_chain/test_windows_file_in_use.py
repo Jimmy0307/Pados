@@ -377,6 +377,29 @@ def test_an_entry_of_the_start_menu_that_nobody_can_read_for_a_moment_goes_too(m
     assert not made.menu.exists() and not made.registered()
 
 
+def test_an_upgrade_keeps_the_start_with_windows_when_its_entry_is_held_as_the_setup_begins(made: Installation) -> None:
+    """The setup asks at its begin whether there is one, and writes it at its end, when it can be read again."""
+    assert made.install("1.0.0", None, "/AUTOSTART=yes") == 0 and made.autostart.is_file(), made.reason()
+    taken, ended, seen = threading.Event(), threading.Event(), []
+
+    def hold() -> None:
+        with _held(made.autostart, 0):
+            taken.set()
+            while not seen and not ended.is_set():
+                seen.extend(made.program.glob("new-*"))
+                time.sleep(0.001)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert taken.wait(10) and made.install("2.0.0") == 0, made.reason(9)
+    finally:
+        ended.set()
+        holder.join()
+    assert seen and made.versions() == {"2.0.0"} and made.autostart.is_file() and not made.reason(), made.reason(9)
+    assert made.uninstall() == 0 and not made.autostart.exists()
+
+
 @pytest.mark.parametrize("seconds", [16, 300])
 def test_the_setup_waits_for_the_uninstaller_that_it_writes_over(made: Installation, hold: Holder, seconds: int) -> None:
     assert made.install("1.0.0") == 0, made.reason()
