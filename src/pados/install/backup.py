@@ -261,7 +261,14 @@ def verify(source: Path) -> dict[str, Any]:
     return manifest
 
 
-def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, tools: Tools | None = None) -> dict[str, Any]:
+def check_use(manifest: dict[str, Any], *, to_activate: bool) -> None:
+    """Before anything is made: a copy that would go on working in the original files is not put to use."""
+    if to_activate and backup_places.stores_without_a_place(manifest):
+        raise BackupError("BACKUP_WITHOUT_PLACES")
+
+
+def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, tools: Tools | None = None,
+            to_activate: bool = False) -> dict[str, Any]:
     """Restore a verified set into ``<database>_<suffix>`` and a new directory. Existing data is never touched.
 
     A dump is SQL that runs with the rights of the database account, so a dump that changed after ``verify`` must not
@@ -269,16 +276,23 @@ def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, to
     it was written, and goes away with that directory."""
     backup_targets.check_suffix(suffix)
     client, manifest, root = tools or Tools(), verify(source), source.resolve()
+    check_use(manifest, to_activate=to_activate)
     with backup_targets.new_targets(settings, client, manifest, suffix=suffix, files_to=files_to) as targets:
         for item in (*manifest["databases"], *manifest["files"]):
-            with _safe(root, str(item["path"])).open("rb") as handle:
-                if "lane" in item:
-                    with _checked_copy(handle, str(item["sha256"]), targets.directory) as copy:
-                        restore_entry(settings, client, targets, item, _blocks(copy))
-                else:
+            if "lane" in item:
+                restore_dump(settings, client, targets, item, root)
+            else:
+                with _safe(root, str(item["path"])).open("rb") as handle:
                     restore_entry(settings, client, targets, item, _blocks(handle))
         relocated = backup_places.relocate(settings, targets.databases, manifest, targets.directory)
     return restored(manifest, targets, relocated)
+
+
+def restore_dump(settings: Settings, client: Tools, targets: backup_targets.Targets, item: dict[str, Any], root: Path) -> None:
+    """One database of the readable set in ``root``. PostgreSQL gets a copy that was checked, never the file itself."""
+    with _safe(root, str(item["path"])).open("rb") as handle, \
+            _checked_copy(handle, str(item["sha256"]), targets.directory) as copy:
+        restore_entry(settings, client, targets, item, _blocks(copy))
 
 
 def _blocks(handle: IO[bytes]) -> Iterator[bytes]:

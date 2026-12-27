@@ -188,6 +188,19 @@ async function confirmLoss(ctx, backup) {
   throw new PadosError('CONSENT_REQUIRED', { cause: 'Going back with the backup hides what was added after the update.' });
 }
 
+// Before `pending` is written: with a backup that is gone or damaged, no command could ever complete the rollback.
+function assertUsable(ctx, runtime, backup) {
+  let checked;
+  try {
+    checked = python(ctx, runtime, ['backup', '--verify', backup]);
+  } catch (error) {
+    checked = { ok: false, code: error.code };
+  }
+  if (checked.ok === true) return;
+  throw new PadosError('ROLLBACK_BACKUP_NOT_USABLE', { details: checked,
+    cause: `The backup that the last update made is not there, or it is damaged (${checked.code}): ${backup}. Nothing was changed; PADOS goes on with ${runtime.version}.` });
+}
+
 async function rollback(ctx, current) {
   if (!current.previous) throw new PadosError('NO_PREVIOUS_RUNTIME');
   const dir = versionDir(ctx.home, current.previous);
@@ -199,6 +212,7 @@ async function rollback(ctx, current) {
     if (!current.backup) throw new PadosError('ROLLBACK_INCOMPATIBLE', { cause: 'The last update made no backup, because it did not change the databases.', action: 'pados update --rollback' });
     await confirmLoss(ctx, current.backup);
     const own = { version: current.version, directory: directoryOf(current) };
+    assertUsable(ctx, runtimeAt(versionDir(ctx.home, own.directory), own.version), current.backup);
     recovery.begin(ctx.home, current, { kind: 'rollback', backup: current.backup, runtime: own, next: { version, directory: current.previous } });
     undone = takeBack(ctx, runtimeAt(versionDir(ctx.home, own.directory), own.version), current.backup, 'ROLLBACK');
   }

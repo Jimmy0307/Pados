@@ -41,7 +41,7 @@ const PENDING = { ok: true, status: 'UPGRADE_AVAILABLE', lanes: [{ lane: 'operat
 beforeEach(() => {
   calls = [];
   answers = { 'migrate --check': [CURRENT], migrate: [CURRENT], 'update-data save': [{ ok: true, path: 'BACKUP' }],
-    'update-data undo': [{ ok: true, kept_aside: { operational: 'pados_app_later' } }] };
+    'backup --verify': [{ ok: true, status: 'VERIFIED' }], 'update-data undo': [{ ok: true, kept_aside: { operational: 'pados_app_later' } }] };
 });
 
 // An installation of `installed`, and a package of this CLI's version with other files.
@@ -127,9 +127,21 @@ test('rollback with the backup needs a clear yes, then takes the databases back 
   await assert.rejects(run({ rollback: true, withBackup: true }), code('CONSENT_REQUIRED'));
   assert.deepEqual(calls, []);
   assert.equal(await run({ rollback: true, withBackup: true, yes: true }), 0);
-  assert.equal(calls[0], 'update-data undo');
+  assert.deepEqual(calls.slice(0, 2), ['backup --verify', 'update-data undo']);
   assert.equal(current().version, '0.0.1');
   assert.equal(current().refused.length, 1); // the launcher does not put the refused version back
+});
+
+test('a rollback whose backup is gone or damaged is refused before anything is written down', async () => {
+  const { run, current } = installation('0.0.1');
+  answers['migrate --check'] = [PENDING];
+  await run({ migrate: true });
+  const before = current();
+  answers['backup --verify'] = [{ ok: false, code: 'BACKUP_MANIFEST_INVALID' }];
+  calls = [];
+  await assert.rejects(run({ rollback: true, withBackup: true, yes: true }),
+    (error) => code('ROLLBACK_BACKUP_NOT_USABLE')(error) && error.message.includes('BACKUP'));
+  assert.deepEqual([calls, current()], [['backup --verify'], before]);
 });
 
 // What `run` printed.

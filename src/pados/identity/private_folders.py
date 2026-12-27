@@ -260,6 +260,30 @@ def new_private_folder(prefix: str, parent: Path) -> Path:
     return path
 
 
+def make_folder_as_private_as_possible(path: Path) -> None:
+    """For a place outside PADOS that may know no rights, such as a USB stick or a network share: some take a folder with our list and
+    ignore it, some refuse it. Then an ordinary folder is made, and ``others_may_read`` says so."""
+    try:
+        make_private_folder(path)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        try:
+            path.mkdir()
+        except OSError:
+            raise error from None  # the first reason: a full disk, or no right to write there
+
+
+def others_may_read(path: Path) -> bool:
+    """Whether the folder lacks the protection that ``make_private_folder`` gives. TRUE when nobody can say."""
+    if sys.platform != "win32":
+        return bool(path.stat().st_mode & 0o077)
+    try:
+        return "D:P" not in access_list(path)  # without it, or without any list, the rights of the place count
+    except OSError:
+        return True
+
+
 def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     """The private folders in the data folder that this account cannot open. ``repair``: first give it a right where it may.
 

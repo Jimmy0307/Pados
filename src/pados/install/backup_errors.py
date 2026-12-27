@@ -49,6 +49,19 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
                                   "only in capital letters. Nothing was moved. Use a disk with another file system, or an encrypted "
                                   "backup, which is one file. / 冷儲存磁碟無法保留這份備份的所有檔名，例如只有大小寫不同的兩個檔名。"
                                   "沒有移動任何資料。請改用其他檔案系統的磁碟，或使用加密備份（只有一個檔案）。",
+    "COLD_STORAGE_CANNOT_CONFIRM": "The folder for cold storage cannot confirm that a new backup stays there after a power failure, so nothing "
+                                   "was moved. Windows cannot ask this of a network drive. Use a disk of this computer, or copy the backup "
+                                   "yourself, check the copy (pados backup --verify PLACE) and keep the original until then. / 冷儲存資料夾無法確認新備份在斷電後"
+                                   "仍會保留，因此沒有移動任何資料。Windows 無法對網路磁碟做這項確認。請改用這台電腦的磁碟，或自行複製備份並檢查"
+                                   "複本（pados backup --verify 位置），檢查完成前請保留原本的備份。",
+    "BACKUP_OF_THE_WAY_BACK": "The last update made this backup, and PADOS needs it here to go back to the version before. It can be moved after "
+                              "the next update. If you want one in cold storage now, make a copy yourself. / 這份備份是上次更新時建立的，PADOS 需要它留在"
+                              "這裡才能回到前一個版本。下次更新後就可以移動。若現在就想在冷儲存保留一份，請自行複製。",
+    "BACKUP_WITHOUT_PLACES": "This backup is of an early PADOS and does not say where its files lay. Its databases would go on naming the original "
+                             "files, so PADOS does not start to use it by itself. Take it out beside your data: pados restore --from BACKUP "
+                             "--suffix old --files-to NEW-FOLDER. docs/operations/BACKUP_RESTORE.md (Restore, 6) says how to go on. / 這份備份由早期的 "
+                             "PADOS 建立，沒有記錄檔案原本的位置。還原後的資料庫仍會指向原本的檔案，因此 PADOS 不會自動改用它。請先在旁邊取出：pados restore --from 備份 "
+                             "--suffix old --files-to 新資料夾。後續步驟請見 docs/operations/BACKUP_RESTORE.md（Restore 第 6 點）。",
     "RESTORED_COPY_NOT_USABLE": "The copy was restored but this PADOS cannot use it: it was made by a newer version. PADOS goes on "
                                 "using what it used before. Install the newer version first.",
     "RESTORED_COPY_NOT_MIGRATED": "The copy was restored but could not be brought up to this version. PADOS goes on using what it "

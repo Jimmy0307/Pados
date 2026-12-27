@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { storageArguments } = require('../lib/commands/storage');
+const { storageArguments, text } = require('../lib/commands/storage');
 
 const HASH = 'a'.repeat(64);
 
@@ -16,4 +16,10 @@ test('a move names one backup', () => {
   for (const words of [[], ['move-backup'], ['move-backup', 'a', 'b'], ['delete']]) {
     assert.throws(() => storageArguments(words, {}), (error) => error.code === 'USAGE');
   }
+});
+
+test('a copy that others may read is not called private', () => {
+  const moved = { status: 'MOVED', to: 'E:/cold/monday' };
+  assert.equal(text(moved), 'Moved to E:/cold/monday.');
+  assert.match(text({ ...moved, others_may_read: true }), /others? .*may be able to read[^]*--encrypt[^]*未加密/);
 });

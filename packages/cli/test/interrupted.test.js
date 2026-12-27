@@ -114,6 +114,18 @@ test('a killed rollback is completed', async () => {
   assert.equal(current().pending, undefined);
 });
 
+test('a rollback of an earlier version whose backup was moved away says what to put back', async () => {
+  const { home, ctx, current } = installation();
+  const backup = path.join(home, 'backups', 'before-update-1');
+  recovery.begin(home, current(), { kind: 'rollback', backup, runtime: { version: '0.0.1', directory: '0.0.1' }, next: { version: '0.0.1', directory: '0.0.1' } });
+  answers['update-data recover'] = { ok: false, code: 'BACKUP_MANIFEST_INVALID' };
+  await assert.rejects(recovery.recover(ctx), (error) => /not at its place.*put it back.*請放回/.test(error.message) && error.message.includes(backup));
+  fs.mkdirSync(backup, { recursive: true });
+  await assert.rejects(recovery.recover(ctx), (error) => !/put it back/.test(error.message));
+  answers['update-data recover'] = { ok: true, status: 'UNDONE' };
+  assert.equal(await recovery.recover(ctx), 'ROLLBACK_COMPLETED');
+});
+
 test('no other command uses the databases before that', async () => {
   const { home, ctx, current } = installation();
   recovery.begin(home, current(), { kind: 'update', backup: 'B', runtime: { version: '0.0.1', directory: '0.0.1' } });

@@ -7,6 +7,7 @@ know whether the restore still runs.
 """
 from __future__ import annotations
 
+import contextlib
 import shutil
 import tempfile
 import time
@@ -81,6 +82,39 @@ def _unfinished_databases(settings: Settings) -> list[str]:
     return [str(name) for name in names]
 
 
+def _restore_folders() -> list[Path]:
+    return sorted(Path(tempfile.gettempdir()).glob(f"{backup_targets.SCRIPT_PREFIX}*"))
+
+
+def _is_filled_folder(path: Path) -> bool:
+    try:
+        return path.is_dir() and any(path.iterdir())
+    except OSError:  # of another account
+        return False
+
+
+def check_unproven_restores() -> list[dict[str, Any]]:
+    """Folders named like the one of a restore, without its mark: of an earlier version, or of a person. Never an advice to delete."""
+    folders = [path for path in _restore_folders() if not backup_targets.is_own_scratch(path) and _is_filled_folder(path)]
+    if not folders:
+        return []
+    readable = any((path / backup_targets.SCRIPT).is_file() for path in folders)
+    return [_finding("restore_leftovers", "WARNING" if readable else "PASS", "RESTORE_LEFTOVERS_NAMED",
+                     "The folder for temporary files has folders named like those of a restore. PADOS cannot prove that a restore made them. "
+                     f"One of an earlier PADOS can hold a readable copy of a database ({backup_targets.SCRIPT}).",
+                     "look into each one; delete it by hand only if it holds nothing of yours and no restore runs", folders=[str(path) for path in folders])]
+
+
+def check_unproven_clusters(home: Path) -> list[dict[str, Any]]:
+    from pados.install.local_postgres import unproven_staging
+
+    folders = unproven_staging(home)
+    return [_finding("postgres_leftovers", "PASS", "POSTGRES_LEFTOVERS_NAMED",
+                     "PADOS_HOME/data/postgres has folders or files named like those of a database setup that did not finish. PADOS cannot prove "
+                     "that, so it neither stops a server in them nor deletes them. Look into them first; you may delete them by hand if they "
+                     "hold nothing of yours. If Windows says that a file is in use, restart the computer first.", folders=folders)] if folders else []
+
+
 def check_interrupted_restore(settings: Settings, *, reachable: bool) -> dict[str, Any]:
     from pados.operations.backup_sets import backup_root, list_sets
 
@@ -89,7 +123,7 @@ def check_interrupted_restore(settings: Settings, *, reachable: bool) -> dict[st
     except BackupError:
         databases = []
     now, scripts = time.time(), []
-    for path in Path(tempfile.gettempdir()).glob(f"{backup_targets.SCRIPT_PREFIX}*"):
+    for path in filter(backup_targets.is_own_scratch, _restore_folders()):
         try:
             scripts.append({"path": str(path), "age_minutes": int((now - path.stat().st_mtime) // 60)})
         except OSError:
@@ -113,17 +147,19 @@ def check_interrupted_restore(settings: Settings, *, reachable: bool) -> dict[st
 
 
 def check_undo_copies(home: Path, settings: Settings, *, reachable: bool) -> dict[str, Any]:
-    from pados.install.update_safety import undo_copies
+    from pados.install.update_safety import undo_databases, undo_folders
 
-    try:
-        found = undo_copies(settings, home) if reachable else {}
-    except BackupError:
-        found = {}
-    if any(found.values()):
+    folders, databases = undo_folders(home), None
+    with contextlib.suppress(BackupError):
+        databases = undo_databases(settings, home) if reachable else None
+    if folders or databases:
+        unknown = " The database could not be asked, so there can be more." if databases is None else ""
         return _finding("undo_copies", "PASS", "UNDO_COPIES_NAMED",
                         "Some databases or folders are named like copies that an earlier PADOS made while it took an update back. PADOS cannot "
-                        "prove that, so it does not delete them. Look into them first; you may delete them by hand if you do not need them.",
-                        databases=found["databases"], folders=found["folders"])
+                        "prove that, so it does not delete them. Look into them first; you may delete them by hand if you do not need them."
+                        + unknown, databases=databases, folders=folders)
+    if databases is None:
+        return _finding("undo_copies", "WARNING", "NOT_ASSESSED", "Copies of an earlier way back cannot be checked without the database.")
     return _finding("undo_copies", "PASS", "NO_UNDO_COPIES", "No copies of an earlier way back were found.")
 
 
@@ -180,5 +216,4 @@ def check_recovery(home: Path, settings: Settings, database_report: dict[str, An
     reachable = bool(states) and not states & away
     return [check_disk_space(home, settings), check_interrupted_update(home, database_report),
             check_interrupted_restore(settings, reachable=reachable), check_undo_copies(home, settings, reachable=reachable),
-            check_configured_files(settings),
-            check_identity_audit(settings)]
+            *check_unproven_restores(), *check_unproven_clusters(home), check_configured_files(settings), check_identity_audit(settings)]

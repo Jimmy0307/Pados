@@ -57,6 +57,12 @@ function usable(ctx) {
   }
 }
 
+function whereTheBackupIs(backup) {
+  if (fs.existsSync(backup)) return ` The backup is ${backup}`;
+  return ` The backup is not at its place: ${backup}. If you moved it (for example to cold storage), put it back exactly there; the next pados up then finishes this by itself.`
+    + ' 備份不在原本的位置。如果您移動過它（例如移到冷儲存），請放回上述位置，下次執行 pados up 就會自動完成。';
+}
+
 // Call it inside the lifecycle lock, first of all: it also opens the folders of an earlier start as administrator. Returns what was done, or null. `NO_BACKUP`: the owner chose an update without one.
 async function recover(ctx) {
   const active = usable(ctx);
@@ -79,7 +85,7 @@ async function recover(ctx) {
   }
   if (result.ok !== true) {
     throw new PadosError('UPDATE_NOT_UNDONE', { details: result,
-      cause: `An update was interrupted, and the databases could not be put back yet (${result.code}). ${pending && pending.backup ? `The backup is ${pending.backup}` : ''}` });
+      cause: `An update was interrupted, and the databases could not be put back yet (${result.code}).${pending && pending.backup ? whereTheBackupIs(pending.backup) : ''}` });
   }
   if (!pending) return 'EXCHANGE_COMPLETED';
   const rest = withoutPending(current);

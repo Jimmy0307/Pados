@@ -83,7 +83,7 @@ function uninstallPlan(home, { allData = false } = {}) {
 }
 
 async function uninstall(ctx) {
-  return ctx.flags.apply ? withLifecycle(ctx, 'uninstall', () => remove(ctx)) : remove(ctx);
+  return ctx.flags.apply ? withLifecycle(ctx, 'uninstall', () => remove(ctx), { create: isHomeOfPados(ctx.home) }) : remove(ctx);
 }
 
 // A folder of the program that holds nothing any more.

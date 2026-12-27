@@ -26,6 +26,7 @@ from pados.config import Settings
 from pados.control.resource_summary import load_policy, runtime_root, storage_locations
 from pados.install import backup
 from pados.install.backup_targets import SCRIPT, SCRIPT_PREFIX, drop_mark, is_own_scratch
+from pados.install.database import app_root
 from pados.install.home import installed_home
 from pados.lifecycle.accounting import PurgeUnit
 from pados.lifecycle.fswalk import FsPolicyError
@@ -73,10 +74,11 @@ def _is_empty(path: Path) -> bool:
 
 
 def _cache_folders(settings: Settings) -> list[Path]:
-    """``cache`` beside the artifacts is ours only where PADOS chose that place, not beside a folder that the owner named."""
+    """``cache`` beside the artifacts is ours only where PADOS chose that place: ``data`` of the installation, or ``runtime`` of the
+    checkout. Beside a folder that the owner named it can be of anybody, whatever the folder is called."""
     root, home = runtime_root(settings), installed_home()
-    ours = root.name == "runtime" or (home is not None and root == (home / "data").resolve())
-    return [root / "cache"] if ours else []
+    ours = (home / "data" if home is not None else app_root() / "runtime").resolve()
+    return [root / "cache"] if root == ours else []
 
 
 def _scopes(settings: Settings) -> tuple[list[PurgeScope], list[Path]]:

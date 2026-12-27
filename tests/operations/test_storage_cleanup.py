@@ -49,6 +49,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Set
     temporary.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))
     runtime = tmp_path / "runtime"
+    monkeypatch.setattr(storage_cleanup, "app_root", lambda: tmp_path, raising=False)  # the checkout, whose own folder is `runtime`
     settings = Settings(_env_file=None, PADOS_ARTIFACT_ROOT=str(runtime / "artifacts"),
                         PADOS_PRODUCT_WORKSPACE_ROOT=str(tmp_path / "projects"))
     yield settings, runtime
@@ -102,6 +103,16 @@ def test_an_installation_counts_the_logs_that_its_cleanup_removes(
     assert [row["name"] for row in storage_cleanup.preview(settings, now=NOW)["files"]] == ["pados-api.000001.log"]
     report = storage_report(settings, runtime_root=tmp_path / "runtime", log_root=log_policy(settings).directory, now=NOW)
     assert next(row for row in report["locations"] if row["location_id"] == "runtime_logs")["bytes"] == 200
+
+
+def test_a_folder_that_is_only_called_runtime_is_not_ours(world: tuple[Settings, Path], tmp_path: Path) -> None:
+    """The name `runtime` says nothing: another application can have such a folder with a cache of its own."""
+    settings, _ = world
+    theirs = _file(tmp_path / "research" / "runtime" / "cache" / "theirs.bin")
+    settings = settings.model_copy(update={"artifact_root": str(tmp_path / "research" / "runtime" / "artifacts")})
+    plan = storage_cleanup.preview(settings, now=NOW)
+    storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"], now=NOW)
+    assert plan["files"] == [] and theirs.exists()
 
 
 @pytest.mark.parametrize("change", ["new", "edited", "gone"])

@@ -7,7 +7,9 @@ not pass through a browser.
 
 A move to cold storage (``PADOS_COLD_STORAGE_ROOT``, for example a second disk) copies, reads the copy back, compares
 every SHA-256, makes the copy durable, reads the original once more and only then deletes it. It is previewed first, and
-the confirmation is the hash of that preview. Only the files of the preview are deleted. Backups are the only thing that
+the confirmation is the hash of that preview. Only names of the preview are deleted, and only while each is still the file that was
+read. No system offers "delete this file if it is still the same" by name: a program that puts another file under the same name in
+the instant between that last look and the deletion loses the new one. So no other program may write to a backup during the move. Backups are the only thing that
 moves: evidence and research material stay where their records say they are.
 """
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
+import json
 import os
 import re
 import shutil
@@ -29,7 +32,7 @@ from pados.install import backup, backup_crypto, backup_encrypted
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import disk_code
 from pados.install.home import installed_home
-from pados.identity.private_folders import make_private_folder
+from pados.identity.private_folders import make_folder_as_private_as_possible, others_may_read
 from pados.lifecycle import durable, held_tree
 from pados.lifecycle.fswalk import FsPolicyError
 
@@ -132,6 +135,19 @@ def _places(settings: Settings, name: str) -> tuple[Path, Path]:
     return source, cold / name
 
 
+def _backup_of_the_way_back() -> set[Path]:
+    """What ``pados update --rollback --with-backup`` and the recovery of an update will look for (packages/cli/lib/recovery.js)."""
+    home = installed_home()
+    if home is None:
+        return set()
+    try:
+        current = json.loads((home / "runtime" / "current.json").read_text(encoding="utf-8"))
+        named = (current.get("backup"), (current.get("pending") or {}).get("backup"))
+    except (OSError, ValueError, AttributeError):  # without the record there is no way back that needs it
+        return set()
+    return {Path(place).resolve() for place in named if isinstance(place, str) and place}
+
+
 def _snapshot(source: Path) -> list[dict[str, Any]]:
     return [{"path": item.relative_to(source.parent).as_posix(), "bytes": item.stat().st_size, "sha256": _digest(item)}
             for item in _files(source)]
@@ -140,6 +156,8 @@ def _snapshot(source: Path) -> list[dict[str, Any]]:
 def plan_move(settings: Settings, name: str) -> dict[str, Any]:
     """What a move would copy and then delete; it changes nothing."""
     source, target = _places(settings, name)
+    if source.resolve() in _backup_of_the_way_back():
+        raise BackupError("BACKUP_OF_THE_WAY_BACK")
     verify_set(source.parent, name)
     files = _snapshot(source)
     body = {"name": name, "from": str(source), "to": str(target), "files": files}
@@ -157,7 +175,9 @@ def apply_move(settings: Settings, name: str, *, plan_hash: str) -> dict[str, An
             kept = _delete_original(plan)
     except OSError as error:
         raise BackupError(disk_code(error, "COLD_STORAGE_NOT_WRITTEN")) from error
-    result = {"status": "MOVED", "name": name, "to": plan["to"], "bytes": plan["bytes"]}
+    result: dict[str, Any] = {"status": "MOVED", "name": name, "to": plan["to"], "bytes": plan["bytes"]}
+    if Path(plan["to"]).is_dir() and others_may_read(Path(plan["to"])):  # an encrypted backup is one file that nobody can read
+        result["others_may_read"] = True
     return result if kept is None else {**result, "status": "COPIED_ORIGINAL_KEPT", "reason": kept}
 
 
@@ -167,10 +187,10 @@ def _copy(plan: dict[str, Any]) -> None:
     staged = target.with_name(f".{target.name}{backup_encrypted.PARTIAL}")
     if os.path.lexists(staged):
         raise BackupError("COLD_STORAGE_LEFTOVER")  # an interrupted move; the original is still in the backup folder
-    make_private_folder(staged)  # a backup that is not encrypted can be read by whoever can open its folder
+    make_folder_as_private_as_possible(staged)  # a backup that is not encrypted can be read by whoever can open its folder
     try:
         if source.is_dir():
-            make_private_folder(staged / target.name)  # this one stays
+            make_folder_as_private_as_possible(staged / target.name)  # this one stays
         for item in plan["files"]:
             copy = staged / item["path"]
             copy.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +204,10 @@ def _copy(plan: dict[str, Any]) -> None:
                 raise BackupError("COLD_STORAGE_COPY_MISMATCH")
         if {path.relative_to(staged).as_posix() for path in _files(staged)} != {item["path"] for item in plan["files"]}:
             raise BackupError("COLD_STORAGE_NAMES_COLLIDE")  # the disk joined two folders, or changed a name
-        durable.flush_tree(staged)
+        try:
+            durable.flush_tree(staged)
+        except OSError as error:
+            raise BackupError(disk_code(error, "COLD_STORAGE_CANNOT_CONFIRM")) from error
         if os.path.lexists(target):  # POSIX would replace a file of this name without a word
             raise BackupError("BACKUP_DESTINATION_EXISTS")
         (staged / target.name).rename(target)
@@ -193,7 +216,7 @@ def _copy(plan: dict[str, Any]) -> None:
 
 
 def _delete_original(plan: dict[str, Any]) -> str | None:
-    """Delete exactly the files of the plan, or say why the original stays. From here on two good copies are the worst
+    """Delete the files of the plan that are still the same, or say why the original stays. From here on two good copies are the worst
     case: the copy is never taken back, because an original that changed may be the damaged one of the two."""
     source, target = Path(plan["from"]), Path(plan["to"])
     try:
