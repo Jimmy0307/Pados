@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.corpus.associations import lock_project
+from pados.corpus.associations import lock_project, lock_staging
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.documents import iso
 from pados.project_knowledge.errors import CODES, KnowledgeError
@@ -71,6 +71,7 @@ def insert(session: Session, project: UUID, job: NewJob, *, identity: UUID | Non
     lock_project(session, project, "jobs")  # so that uploads ending together cannot pass the limit together
     assert_capacity(session, project)
     if job.kind == "IMPORT":
+        lock_staging(session)  # the room is shared by all projects
         assert_staging_room(session, job.file_size or 0)
     identity = identity or uuid4()
     session.execute(text(
@@ -81,6 +82,11 @@ def insert(session: Session, project: UUID, job: NewJob, *, identity: UUID | Non
          "t": job.title, "c": job.classification.value if job.classification else None, "d": job.target,
          "sf": job.folder, "sp": job.path, "a": job.actor})
     return identity
+
+
+def recorded(session: Session, identity: UUID) -> bool:
+    """Whether any project has this job, in any state."""
+    return session.execute(text("SELECT 1 FROM corpus_knowledge_jobs WHERE id = :i"), {"i": identity}).first() is not None
 
 
 def get(session: Session, project: UUID, identity: UUID) -> Any:

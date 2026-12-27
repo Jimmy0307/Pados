@@ -52,7 +52,7 @@ from pados.compute_node.gateway_contract import (
     json_path_values,
     placeholders,
 )
-from pados.compute_node.gateway_values import finish_word, quota_number, quota_reset
+from pados.compute_node.gateway_values import finish_word, quota_number, quota_reset, token_count
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.public_transport import AddressNotPublic, PublicOnlyTransport
 from pados.compute_node.receipts import canonical_hash
@@ -70,6 +70,7 @@ ATTEMPT_SCHEMA = "pados.compute-node.gateway-attempt.v1"
 AUTHORITY = "NON_AUTHORITATIVE_OBSERVATION"
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_ATTEMPTS_KEPT = 200
+_UNPACKED = frozenset({"", "identity", "gzip", "deflate"})  # one of these at most: each piece stays small
 
 
 class GatewayFailure(StrEnum):
@@ -195,6 +196,19 @@ def _retry_after(headers: httpx.Headers, name: str) -> float | None:
     return value if 0 <= value <= 86_400 else None
 
 
+def _read_answer(response: httpx.Response) -> bytes | None:
+    """The unpacked body, or None as soon as it is larger than an answer may be. A packed body that unpacks again, or in
+    a way that has no small bound for one piece, is not read."""
+    if response.headers.get("content-encoding", "").strip().lower() not in _UNPACKED:
+        return None
+    content = bytearray()
+    for block in response.iter_bytes():
+        content += block
+        if len(content) > MAX_RESPONSE_BYTES:
+            return None
+    return bytes(content)
+
+
 class AttemptRecorder:
     """Content-free attempt receipts: kept in memory (bounded) and, with ``directory``, appended as JSON lines."""
 
@@ -274,22 +288,23 @@ class GatewayBackend:
         return {auth.header_name: value.reveal()}
 
     def _exchange(self, route: RouteSpec, body: dict[str, Any] | None, read_seconds: float,
-                  extra_headers: dict[str, str]) -> tuple[int, Any, httpx.Headers]:
-        headers = {"accept": "application/json", **self._auth_headers(), **extra_headers}
+                  extra_headers: dict[str, str], leaving: Callable[[], None]) -> tuple[int, Any, httpx.Headers]:
+        headers = {"accept": "application/json", "accept-encoding": "identity", **self._auth_headers(), **extra_headers}
         timeout = httpx.Timeout(capped_timeout(read_seconds), connect=capped_timeout(self.contract.timeouts.connect_seconds))
         url = self.contract.base_url + route.path
         try:
             with self._client_factory(timeout) as client:
-                response = client.request(route.method, url, json=body, headers=headers)
-                content = response.content
+                leaving()
+                with client.stream(route.method, url, json=body, headers=headers) as response:
+                    content = _read_answer(response)
         except httpx.HTTPError as exc:
             raise classify_transport_error(exc, sent=route.method == "POST") from None
-        if len(content) > MAX_RESPONSE_BYTES:
+        if content is None:
             raise GatewayError(GatewayFailure.RESPONSE_INVALID, http_status=response.status_code,
                                write_outcome=WriteOutcome.UNKNOWN if route.method == "POST" else WriteOutcome.NO)
         try:
             document = json.loads(content) if content else None
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):  # no JSON, or nested deeper than a reader can follow
             document = None
         return response.status_code, document, response.headers
 
@@ -331,7 +346,7 @@ class GatewayBackend:
     # -- one attempt with circuit and receipt ---------------------------------------------------------------------
     def _attempt(self, operation: str, route: RouteSpec, body: dict[str, Any] | None, read_seconds: float, *,
                  attempt: int, probe: bool = False, model: str | None = None,
-                 idempotency_key: str | None = None) -> tuple[Any, int]:
+                 idempotency_key: str | None = None, leaving: Callable[[], None] = lambda: None) -> tuple[Any, int]:
         chat = operation == "chat"
         started = time.monotonic()
         before = self.circuit.state.value
@@ -344,7 +359,7 @@ class GatewayBackend:
             if not self.circuit.acquire(probe=probe):
                 raise GatewayError(GatewayFailure.CIRCUIT_OPEN)
             try:
-                status, document, headers = self._exchange(route, body, read_seconds, extra)
+                status, document, headers = self._exchange(route, body, read_seconds, extra, leaving)
             except GatewayError as exc:
                 self._settle(exc)
                 raise
@@ -480,7 +495,8 @@ class GatewayBackend:
             on_sent: Callable[[], None] = lambda: None, before_send: Callable[[], None] = lambda: None,
             on_refused: Callable[[], None] = lambda: None, pause: Callable[[float], None] | None = None) -> BackendOutput:
         """``before_send`` runs before each attempt and may refuse it by raising. ``on_sent`` runs after each attempt
-        that reached the gateway, or may have reached it; ``on_refused`` after that, when the gateway answered this
+        that reached the gateway, or may have reached it, whatever went wrong afterwards; ``on_refused`` after that,
+        when the gateway answered this
         attempt with a refusal and so did no work for it. ``pause`` waits before a retry and may end early."""
         if capability is not NodeCapability.LOCAL_INFERENCE:
             raise BackendError("CAPABILITY_UNSUPPORTED")
@@ -508,14 +524,19 @@ class GatewayBackend:
         def call(n: int) -> Any:
             before_send()
             attempts.append(n)
+            left: list[bool] = []
             try:
                 found = self._attempt("chat", self.contract.chat.route, body, read_seconds, attempt=n,
-                                      model=backend_model, idempotency_key=key)
+                                      model=backend_model, idempotency_key=key, leaving=lambda: left.append(True))
             except GatewayError as exc:
                 if exc.http_status is not None or exc.write_outcome is WriteOutcome.UNKNOWN:
                     on_sent()
                 if exc.http_status is not None and exc.write_outcome is WriteOutcome.NO:
                     on_refused()
+                raise
+            except BaseException:  # a full disk for the receipt, for example: only what never left is known to cost nothing
+                if left:
+                    on_sent()
                 raise
             on_sent()
             return found
@@ -531,6 +552,8 @@ class GatewayBackend:
 
     def _output(self, document: Any, backend_model: str, key: str | None, attempts: int) -> BackendOutput:
         spec = self.contract.chat
+        if document is None:  # no text that can be read, so nothing about its model either
+            raise GatewayError(GatewayFailure.RESPONSE_INVALID, write_outcome=WriteOutcome.YES)
         reported = json_path_one(document, spec.model_path)
         if spec.model_path is not None and reported != backend_model:
             raise GatewayError(GatewayFailure.MODEL_IDENTITY_MISMATCH, write_outcome=WriteOutcome.YES)
@@ -542,7 +565,7 @@ class GatewayBackend:
         finish = json_path_one(document, spec.finish_reason_path)
         usage = {name: value for name, path in (("prompt_tokens", spec.usage_prompt_path),
                                                 ("completion_tokens", spec.usage_completion_path))
-                 if isinstance(value := json_path_one(document, path), int) and not isinstance(value, bool)}
+                 if (value := token_count(json_path_one(document, path))) is not None}
         runtime: dict[str, Any] = {
             "backend": self.kind, "backend_model": backend_model, "provider_id": self.provider_id,
             "authority": AUTHORITY, "measured": False, "attempts": attempts, "usage": usage,

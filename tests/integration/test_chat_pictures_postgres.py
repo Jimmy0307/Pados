@@ -288,6 +288,38 @@ def test_a_server_that_is_disabled_while_a_picture_waits_gets_nothing(world: Wor
         assert runtime.requests == [] and server.requests == []
 
 
+@pytest.mark.parametrize("change", ["level", "model", "address"])
+def test_a_wish_for_a_picture_that_waited_is_checked_with_the_rules_of_now(world: World, change: str) -> None:
+    reserve, store = world.service.book.reserve, ProvidersSetupStore(world.service.settings.providers_setup_path)
+
+    def painter(endpoint: str, model: str) -> None:
+        item = parse_settings({"provider_id": "painter", "kind": "openai_compatible", "endpoint": endpoint, "enabled": True,
+                               "project_ids": ["*"], "max_classification": "INTERNAL", "image_model": model})
+        store.update(store.load().revision, lambda setup: upsert(setup, item))
+
+    with FakeImageServer(png(64, 64)) as server:
+        painter(server.endpoint, "sd-turbo")
+
+        @contextmanager
+        def queued(*args: Any) -> Iterator[Any]:
+            with reserve(*args) as place:
+                if change == "level":
+                    with world.session() as session:
+                        session.execute(text("UPDATE projects SET classification = 'RESTRICTED' WHERE id = CAST(:i AS uuid)"),
+                                        {"i": world.project_id})
+                else:
+                    painter("http://127.0.0.1:59999" if change == "address" else server.endpoint,
+                            "other-model" if change == "model" else "sd-turbo")
+                yield place
+
+        world.service.book.reserve = queued  # type: ignore[method-assign, assignment]
+        done = world.client.post(f"/control/chat/conversations/{world.open()}/made-pictures",
+                                 json={"provider_id": "painter", "prompt": "a pump", "size": "256x256"})
+        assert (done.status_code, done.json()["detail"]) == (
+            502, "IMAGE_PROVIDER_NOT_FOR_THIS_PROJECT" if change == "level" else "MODEL_NOT_OFFERED")
+        assert server.requests == []
+
+
 def test_a_changed_copy_in_the_database_is_not_sent(world: World) -> None:
     with FakeRuntime(abilities=SEES) as runtime:
         world.offer(plan_for(runtime))

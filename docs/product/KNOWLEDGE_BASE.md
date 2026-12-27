@@ -159,6 +159,9 @@ of 42 Chinese characters was wrong. **With real scans it is NOT_LIVE_VALIDATED.*
 or step that is running ends in the background. If the document was saved already and only the indexing is left, it
 stays, and the list says so. A cancelled import can not be tried again; import the file again.
 
+If PADOS ends in the middle of an upload, before the import is in the list, the next import or the next look at the list deletes the
+copy. A copy that an earlier version left behind this way stays: nothing proves whose it is.
+
 ### Who reads a document
 
 Every document is read by a process of its own with limits of memory and time. On Windows it also has no network, cannot open
@@ -277,6 +280,7 @@ are already there.
   memory. PADOS searches all text of its own databases, the stored results and the evidence of jobs for the evidence ids, the
   file digest and the document with its version number. If that search fails or takes longer than a minute, nothing is removed (`KNOWLEDGE_REFERENCES_UNKNOWN`).
   The same happens when a link lies among the stored results: PADOS puts none there and does not follow it.
+  That includes the folder `worker_jobs` itself. To keep it on another disk, set `PADOS_ARTIFACT_ROOT` instead of using a link.
   A mention that exists only outside PADOS, for example in a file you exported, is not found.
   - The file digest counts only in records and files of this project. Another project that holds the same file is not shown
     here, and it loses nothing: its versions, text and kept files stay until its own last reference goes. A digest in a

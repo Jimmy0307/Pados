@@ -47,6 +47,11 @@ def lock_project(session: Session, project_id: UUID, purpose: str) -> None:
     _lock(session, f"corpus-project:{purpose}:{project_id}")
 
 
+def lock_staging(session: Session) -> None:
+    """Serialize what all projects share: the room for waiting uploads. Always the last lock of a transaction."""
+    _lock(session, "corpus-staging")
+
+
 def project_classification(session: Session, project_id: UUID) -> DataClassification:
     """The project's own level; an unknown or missing value is the strictest one."""
     value = session.execute(text("SELECT classification FROM projects WHERE id = :p"), {"p": project_id}).scalar()

@@ -216,3 +216,21 @@ def test_a_local_plan_is_refused_again_when_its_server_was_disabled_or_moved(wor
     assert _recheck(world, made) == "MODEL_NOT_OFFERED"
     change(enabled=False)
     assert _recheck(world, made) == "PROVIDER_DISABLED"
+
+
+@pytest.mark.parametrize("change", [{"limits": {"max_output_tokens": 128}}, {"context_window": 1024}])
+def test_a_gateway_plan_that_asks_for_more_than_the_limits_of_now_is_refused(world: World, change: dict[str, Any]) -> None:
+    made = _gateway(world)
+    world.gateway(max_classification="INTERNAL", **change)
+    assert _recheck(world, made) == "MODEL_LIMITS_CHANGED"
+    assert _recheck(world, _gateway(world)) is None  # a new plan has the limits of now
+    world.gateway(max_classification="INTERNAL")
+    assert _recheck(world, made) is None
+
+
+def test_a_local_plan_that_asks_for_more_than_the_limits_of_now_is_refused(world: World) -> None:
+    made, store = _local(world), ProvidersSetupStore(world.settings.providers_setup_path)
+    item = parse_settings({"provider_id": "ollama-local", "kind": "ollama", "enabled": True, "endpoint": world.url,
+                           "project_ids": ["*"], "max_classification": "INTERNAL", "limits": {"max_output_tokens": 128}})
+    store.update(store.load().revision, lambda setup: upsert(setup, item))
+    assert _recheck(world, made) == "MODEL_LIMITS_CHANGED"

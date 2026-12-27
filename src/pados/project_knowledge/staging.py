@@ -3,7 +3,7 @@
 
 An upload is streamed to ``<root>/<job id>/source``: the job id is ours and the name is fixed, so nothing a person
 typed ever becomes a path. The copy is deleted when the import succeeds, is cancelled, or fails for good; it stays only
-while the same import can still be tried again. The person's own file is never opened for writing or moved.
+while the same import can still be tried again. If PADOS ends before the job is recorded, ``upload_marks`` finds it. The person's own file is never opened for writing or moved.
 """
 from __future__ import annotations
 
@@ -75,6 +75,16 @@ class Staging:
         if hashlib.sha256(data).hexdigest() != content_hash:
             raise KnowledgeError("KNOWLEDGE_STAGED_FILE_MISSING")
         return data
+
+    def discard_abandoned(self, job: UUID) -> bool:
+        """Remove the copy of an upload that ended without a job; False when the folder holds something else."""
+        folder = self._folder(job)
+        if folder.is_symlink() or folder.is_junction():
+            return False
+        if folder.exists() and any(item.name != "source" or item.is_symlink() or not item.is_file() for item in folder.iterdir()):
+            return False
+        self.discard(job)
+        return True
 
     def discard(self, job: UUID) -> None:
         with contextlib.suppress(FileNotFoundError):

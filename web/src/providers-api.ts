@@ -38,7 +38,7 @@ export type Provider = {
   recent_attempts: Attempt[];
   /** false: the address is another computer, which no call goes to (an older server does not say). */
   callable?: boolean;
-  gateway?: { contract: string; code?: string; base_url?: string; auth_env?: string | null; auth_env_present?: boolean | null; contract_max_classification?: Classification; contract_execution_enabled?: boolean; idempotency_honoured?: boolean };
+  gateway?: { contract: string; code?: string; add_again?: boolean; base_url?: string; auth_env?: string | null; auth_env_present?: boolean | null; contract_max_classification?: Classification; contract_execution_enabled?: boolean; idempotency_honoured?: boolean };
 };
 export type ProfileRow = { profile_id: string; runtime_family: string; artifact_ref: string; manifest_digest: string; model_ref: string; runtime_version: string; device_profile_id: string };
 export type RegistrationRow = { node_id: string; node_name: string; authorized: boolean; max_classification: Classification; project_ids: string[]; allowed_models: string[] };

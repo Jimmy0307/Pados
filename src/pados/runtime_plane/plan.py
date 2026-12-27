@@ -51,6 +51,7 @@ from pados.runtime_plane.suitability import Suitability, suitability
 
 GATEWAY_CONTRACT_INVALID = "GATEWAY_CONTRACT_INVALID"
 MODEL_NOT_OFFERED = "MODEL_NOT_OFFERED"
+MODEL_LIMITS_CHANGED = "MODEL_LIMITS_CHANGED"
 MODEL_ENDPOINT_NOT_LOCAL = "MODEL_ENDPOINT_NOT_LOCAL"
 GATEWAY_OUTPUT_TOKENS = 768
 
@@ -160,18 +161,21 @@ class ModelPlanner:
 
     def recheck(self, plan: CallPlan, *, project_id: str) -> None:
         """Whether this plan may still be used, asked right before a text leaves: a call can wait in a queue or for a
-        retry while a person disables the provider, lowers its level or takes an authorization back. Reads the present
-        settings only and raises ``ExecutionBindingRefused``; what the runtime does is not looked at again."""
+        retry while a person disables the provider, lowers its level or its limits, or takes an authorization back. Reads
+        the present settings only and raises ``ExecutionBindingRefused``; what the runtime does is not looked at again."""
         candidate = self.find(plan.provider.provider_id, plan.model_ref)
         item = candidate.provider
         self._check_owner(item, project_id, plan.classification)
+        window = plan.context_window
         if plan.bound is None:
-            self._gateway_plan(candidate, project_id, plan.classification)
+            window = self._gateway_plan(candidate, project_id, plan.classification).context_window
         elif item.endpoint != plan.provider.endpoint:
             raise refuse(MODEL_NOT_OFFERED, (item.provider_id,))
         elif not any(_authorizes(node, plan.model_ref, project_id, plan.classification)
                      for node in _registrations(self.settings)):
             raise refuse(MODEL_NOT_AUTHORIZED, (item.provider_id,))
+        if plan.max_output_tokens > item.limits.max_output_tokens or plan.context_window > window:
+            raise refuse(MODEL_LIMITS_CHANGED, (item.provider_id,))
 
     @staticmethod
     def _check_owner(item: ProviderSettings, project_id: str, classification: DataClassification) -> None:

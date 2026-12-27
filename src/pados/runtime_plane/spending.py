@@ -6,7 +6,8 @@ process sees the same amounts, so two calls at the same time can not both take t
 
 Before each attempt the MOST it can cost is held. Afterwards the hold becomes what the call cost, MEASURED or
 ESTIMATED, or, when nobody knows, stays at the maximum as UNKNOWN. A process that ends in the middle leaves its hold,
-which keeps counting. The months are calendar months in UTC. Amounts in different currencies are never added.
+which keeps counting. No amount is below zero: a count that a gateway made up must not give money back. The months are
+calendar months in UTC. Amounts in different currencies are never added.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ LIMIT_REACHED = "SPENDING_LIMIT_REACHED"
 COST_UNKNOWN = "SPENDING_COST_UNKNOWN"
 CURRENCY_MISMATCH = "SPENDING_CURRENCY_MISMATCH"
 STORE_INVALID = "SPENDING_STORE_UNREADABLE"
+AMOUNT_INVALID = "SPENDING_AMOUNT_INVALID"
 BASES = (MEASURED, ESTIMATED, UNKNOWN)
 
 
@@ -68,6 +70,10 @@ class Spent:
     def total(self) -> Decimal:
         return self.measured + self.estimated + self.unknown
 
+    @property
+    def below_zero(self) -> bool:
+        return min(self.measured, self.estimated, self.unknown) < 0
+
     def plus(self, basis: str, amount: Decimal) -> Spent:
         name = {MEASURED: "measured", ESTIMATED: "estimated", UNKNOWN: "unknown"}[basis]
         return replace(self, **{name: getattr(self, name) + amount})
@@ -89,19 +95,42 @@ class Book:
                     if (h.provider_id, h.month, h.currency) == (provider_id, month, currency)), Decimal(0))
 
     def add(self, provider_id: str, month: str, currency: str, basis: str, amount: Decimal) -> Book:
+        _checked(amount)
         key = (provider_id, month, currency)
         row = next((s for s in self.spent if (s.provider_id, s.month, s.currency) == key), Spent(*key))
         others = tuple(s for s in self.spent if (s.provider_id, s.month, s.currency) != key)
         return replace(self, spent=(*others, row.plus(basis, amount)))
 
 
-def _amount(value: Any) -> Decimal:
+    def without_wrong_sums(self, month: str) -> Book:
+        """Earlier versions could write a sum below zero, from counts that a gateway made up. What was really spent is
+        not known from it, but the usage records know: for this month the provider counts as not taken over, so they are
+        counted again. What was held at its maximum stays. An earlier month limits nothing any more."""
+        wrong = {(item.provider_id, item.month) for item in self.spent if item.below_zero}
+        if not wrong:
+            return self
+        spent = tuple(replace(item, measured=Decimal(0), estimated=Decimal(0), unknown=max(Decimal(0), item.unknown))
+                      if (item.provider_id, item.month) in wrong else item for item in self.spent)
+        return replace(self, spent=spent, seen=tuple(item for item in self.seen if (item, month) not in wrong))
+
+
+def _checked(amount: Decimal) -> Decimal:
+    if not amount.is_finite() or amount < 0:
+        raise SpendingRefused(AMOUNT_INVALID)
+    return amount
+
+
+def _amount(value: Any, *, signed: bool = False) -> Decimal:
     if not isinstance(value, str):
         raise ValueError
     amount = Decimal(value)
-    if not amount.is_finite() or amount < 0:
+    if not amount.is_finite() or (amount < 0 and not signed):
         raise ValueError
     return amount
+
+
+def _sum(value: Any) -> Decimal:
+    return _amount(value, signed=True)  # ``Book.without_wrong_sums`` repairs one that is below zero
 
 
 def _parse(document: Any) -> Book:
@@ -110,8 +139,8 @@ def _parse(document: Any) -> Book:
             raise ValueError
         return Book(
             {str(key): Limit(str(item["currency"]), _amount(item["amount"])) for key, item in document["limits"].items()},
-            tuple(Spent(str(i["provider_id"]), str(i["month"]), str(i["currency"]), _amount(i["measured"]),
-                        _amount(i["estimated"]), _amount(i["unknown"])) for i in document["spent"]),
+            tuple(Spent(str(i["provider_id"]), str(i["month"]), str(i["currency"]), _sum(i["measured"]),
+                        _sum(i["estimated"]), _sum(i["unknown"])) for i in document["spent"]),
             tuple(Hold(str(i["hold_id"]), str(i["provider_id"]), str(i["month"]), str(i["currency"]),
                        _amount(i["amount"])) for i in document["holds"]),
             tuple(str(item) for item in document["seen"]))
@@ -143,7 +172,7 @@ class SpendingLedger:
         if not self.path.exists():
             return Book()
         try:
-            return _parse(read_json(self.path))
+            return _parse(read_json(self.path)).without_wrong_sums(self.month())
         except (OSError, ValueError):
             raise SpendingRefused(STORE_INVALID) from None
 
@@ -172,6 +201,7 @@ class SpendingLedger:
             raise SpendingRefused(STORE_INVALID) from None
 
     def set_limit(self, provider_id: str, limit: Limit) -> Book:
+        _checked(limit.amount)
         return self._change(lambda book: replace(book, limits={**book.limits, provider_id: limit}))
 
     def remove_limit(self, provider_id: str) -> bool:
@@ -199,6 +229,8 @@ class SpendingLedger:
 
     def hold(self, provider_id: str, currency: str | None, most: Decimal | None) -> Hold | None:
         """Take the most one attempt can cost, or refuse. None when there is no price and also no limit."""
+        if most is not None:
+            _checked(most)
         month = self.month()
         made: list[Hold] = []
 

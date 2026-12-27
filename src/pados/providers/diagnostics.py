@@ -65,6 +65,7 @@ from pados.providers.execution_binding import (
     record_endpoint,
     resolve_bound_execution,
 )
+from pados.providers.gateway_template import needs_adding_again
 from pados.providers.setup import (
     GATEWAY_KIND,
     SESSION_PROVIDER_ID,
@@ -302,7 +303,7 @@ class ProviderDiagnostics:
                 "contract_max_classification": contract.policy.max_classification.value,
                 "contract_execution_enabled": contract.policy.execution_enabled,
                 "idempotency_honoured": contract.idempotency.honoured,
-                "max_context_tokens": contract.max_context_tokens}
+                "max_context_tokens": contract.max_context_tokens, "add_again": needs_adding_again(contract)}
 
     # -- diagnostics ----------------------------------------------------------------------------------------------
     def diagnose(self, provider_id: str, *, probe_chat: bool = False, model: str | None = None) -> dict[str, Any]:

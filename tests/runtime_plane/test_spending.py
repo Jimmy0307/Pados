@@ -2,6 +2,7 @@
 """The monthly limit: checked before each attempt, atomic between processes, and conservative about unknown costs."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from collections.abc import Callable
@@ -140,3 +141,53 @@ def test_processes_at_the_same_time_can_not_pass_the_limit_together(tmp_path: Pa
 
 def test_the_most_a_text_can_be_covers_every_tokenizer() -> None:
     assert most_input_tokens([{"role": "user", "content": "\u5e6b\u6d66"}]) >= 6
+
+
+def test_the_file_takes_no_amount_below_zero(tmp_path: Path) -> None:
+    book = ledger(tmp_path)
+    hold = book.hold("gw", "USD", D(10))
+    assert hold is not None
+    for wrong in (D(-1), D("NaN"), D("Infinity")):
+        with pytest.raises(SpendingRefused, match="^SPENDING_AMOUNT_INVALID$"):
+            book.settle(hold, "MEASURED", wrong)
+        with pytest.raises(SpendingRefused, match="^SPENDING_AMOUNT_INVALID$"):
+            book.hold("gw", "USD", wrong)
+        with pytest.raises(SpendingRefused, match="^SPENDING_AMOUNT_INVALID$"):
+            book.set_limit("gw", Limit("USD", wrong))
+        with pytest.raises(SpendingRefused, match="^SPENDING_AMOUNT_INVALID$"):
+            book.take_over("new", (Spent("new", "2026-12", "USD", wrong),))
+    assert (row(book)["used"], row(book)["held"], row(book)["measured"]) == ("10", "10", "0")
+
+
+def _written(folder: Path, *spent: dict[str, str]) -> SpendingLedger:
+    (folder / "spending.json").write_text(json.dumps({
+        "schema": "pados.spending.v1", "limits": {"gw": {"currency": "USD", "amount": "50"}}, "holds": [],
+        "seen": ["gw", "other"], "spent": [{"month": "2026-12", "currency": "USD", "estimated": "0", "unknown": "0", **item}
+                                            for item in spent]}), encoding="utf-8")
+    return ledger(folder)
+
+
+def test_a_file_that_is_already_below_zero_is_counted_again_and_locks_nobody_out(tmp_path: Path) -> None:
+    book = _written(tmp_path, {"provider_id": "gw", "measured": "-7", "unknown": "5"}, {"provider_id": "other", "measured": "4"},
+                    {"provider_id": "gw", "measured": "9", "month": "2026-11"})
+    found = book.read()
+    assert found.used("other", "2026-12", "USD") == D(4) and found.used("gw", "2026-11", "USD") == D(9)
+    assert found.seen == ("other",)  # the usage records of this month are counted again for this one
+    book.take_over("gw", (Spent("gw", "2026-12", "USD", D(6)),))
+    assert (row(book)["measured"], row(book)["unknown"], row(book)["left"]) == ("6", "5", "39")
+    assert book.read().seen == ("other", "gw")
+
+
+def test_a_wrong_sum_of_an_earlier_month_does_not_count_this_month_twice(tmp_path: Path) -> None:
+    book = _written(tmp_path, {"provider_id": "gw", "measured": "-7", "month": "2026-11"}, {"provider_id": "gw", "measured": "4"})
+    found = book.read()
+    assert found.seen == ("gw", "other") and found.used("gw", "2026-12", "USD") == D(4)
+    assert found.used("gw", "2026-11", "USD") == D(0)
+
+
+def test_a_limit_or_a_hold_below_zero_still_makes_the_file_unreadable(tmp_path: Path) -> None:
+    _written(tmp_path)
+    path = tmp_path / "spending.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"50"', '"-50"'), encoding="utf-8")
+    with pytest.raises(SpendingRefused, match="^SPENDING_STORE_UNREADABLE$"):
+        ledger(tmp_path).read()

@@ -6,6 +6,7 @@ database, and hands the project id to the query modules; none of them has an uns
 """
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator
@@ -55,6 +56,7 @@ from pados.project_knowledge.library import Library
 from pados.project_knowledge.relationships import NewRelationship
 from pados.project_knowledge.search import search
 from pados.project_knowledge.tools import TEXT_REFUSED, OcrSettings
+from pados.project_knowledge.upload_marks import clean_up, marked
 
 _LOG = get_logger("pados.project_knowledge")
 MAX_ATTEMPTS = 3
@@ -297,7 +299,25 @@ class KnowledgeService:
             relationships.delete(session, project, documents.uuid_or_missing(identity))
 
     # -- jobs ------------------------------------------------------------------------------------------------------------
+    def _owner(self) -> str:
+        """Names the database that knows the jobs of the copies here, without saying it in plain words."""
+        url = self._connected().url
+        return hashlib.sha256(f"{url.host}|{url.port}|{url.database}".encode()).hexdigest()
+
+    def _discard_unrecorded(self, identity: UUID) -> bool:
+        with self._session() as session:
+            known = jobs.recorded(session, identity)
+        return known or self.staging.discard_abandoned(identity)
+
+    def _clean_up(self) -> None:
+        """Copies of uploads that no job knows, because PADOS ended in between. The next look tries again what fails."""
+        try:
+            clean_up(self.staging.root, self._owner(), self._discard_unrecorded)
+        except (KnowledgeError, OSError) as exc:
+            _LOG.warning("knowledge.uploads_not_cleaned", error_type=type(exc).__name__)
+
     def jobs(self, project_id: str) -> list[dict[str, Any]]:
+        self._clean_up()
         with self._scope(project_id) as (session, project):
             jobs.mark_interrupted(session, project, self._running())
             return jobs.recent(session, project)
@@ -310,6 +330,7 @@ class KnowledgeService:
     def _accept(self, project_id: str, request: ImportRequest) -> tuple[UUID, NewJob]:
         """Everything that can be refused before a byte is read."""
         project, floor = self._project(project_id)
+        self._clean_up()
         name = safe_file_name(request.file_name)
         format_of(name)
         if request.classification and request.classification.rank < floor.rank:
@@ -344,15 +365,16 @@ class KnowledgeService:
     async def start_import(self, project_id: str, request: ImportRequest, stream: AsyncIterator[bytes]) -> dict[str, Any]:
         project, job = await run_in_threadpool(self._accept, project_id, request)
         identity, store = uuid4(), self.staging
-        staged = await store.receive(identity, format_of(str(job.file_name)), stream)
-        try:
-            if request.sha256 and staged.content_hash != request.sha256:
-                raise KnowledgeError("KNOWLEDGE_FILE_CHANGED")
-            return await run_in_threadpool(self._enqueue, project, identity, replace(
-                job, file_size=staged.size, content_hash=staged.content_hash))
-        except BaseException:
-            store.discard(identity)
-            raise
+        with marked(store.root, identity, self._owner()):
+            staged = await store.receive(identity, format_of(str(job.file_name)), stream)
+            try:
+                if request.sha256 and staged.content_hash != request.sha256:
+                    raise KnowledgeError("KNOWLEDGE_FILE_CHANGED")
+                return await run_in_threadpool(self._enqueue, project, identity, replace(
+                    job, file_size=staged.size, content_hash=staged.content_hash))
+            except BaseException:
+                store.discard(identity)
+                raise
 
     def _enqueue(self, project: UUID, identity: UUID, job: NewJob) -> dict[str, Any]:
         with self._session() as session:

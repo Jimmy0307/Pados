@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 import time
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal as D
@@ -15,8 +16,9 @@ import httpx
 import pytest
 
 from pados.compute_node.circuit import reset_circuits
-from pados.compute_node.gateway import AttemptRecorder, GatewayBackend
+from pados.compute_node.gateway import MAX_RESPONSE_BYTES, AttemptRecorder, GatewayBackend
 from pados.compute_node.gateway_contract import parse_gateway_contract
+from pados.compute_node.gateway_values import finish_word
 from pados.compute_node.line_stream import CancelToken
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
@@ -237,3 +239,88 @@ def test_the_reason_for_the_end_is_a_word_and_no_other_text(tmp_path: Path) -> N
                                    timeout_seconds=2, classification=DataClassification.INTERNAL).runtime.get("done_reason")
              for _ in range(2)]
     assert found == ["end_turn", None]
+
+
+# --- whatever goes wrong after the text left --------------------------------------------------------------------------
+def told(**usage: Any) -> Reply:
+    return lambda request: httpx.Response(200, json={"served_model": "sim-small", "result": {"text": "Because."}, "stop": "end",
+                                                     "usage": usage})
+
+
+@pytest.mark.parametrize("usage", [{"in": -100, "out": -100}, {"in": 2, "out": -1}, {"in": 2.5, "out": 1}, {"in": True, "out": 1},
+                                   {"in": "2", "out": 1}, {"in": 10 ** 40, "out": 1}, {}])
+def test_a_count_that_cannot_be_true_leaves_the_most_it_can_have_cost(tmp_path: Path, usage: dict[str, Any]) -> None:
+    call = Call(tmp_path, told(**usage))
+    assert call.run() == "Because."
+    row = call.guard.row()
+    assert (row["measured"], row["unknown"], row["held"]) == ("0", format(most(1), "f"), "0")
+
+
+def nested(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, content=b"[" * 200_000 + b"]" * 200_000)
+
+
+def test_an_answer_that_no_reader_can_read_stays_counted(tmp_path: Path) -> None:
+    call = Call(tmp_path, nested)
+    assert call.refused() == "GATEWAY_RESPONSE_INVALID"
+    assert (call.seen, call.guard.row()["unknown"]) == (1, format(most(1), "f"))
+
+
+def _full_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*_: Any) -> None:
+        raise OSError(28, "no space left")
+
+    monkeypatch.setattr(AttemptRecorder, "record", full)
+
+
+@pytest.mark.parametrize("reply", [answered, lost])
+def test_a_receipt_that_cannot_be_written_does_not_give_the_money_back(tmp_path: Path, reply: Reply,
+                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    call = Call(tmp_path, reply)
+    _full_disk(monkeypatch)
+    with pytest.raises(OSError, match="no space left"):
+        call.run()
+    assert (call.seen, call.guard.row()["unknown"]) == (1, format(most(1), "f"))
+
+
+def test_a_receipt_that_cannot_be_written_before_anything_left_costs_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(KEY_ENV)  # refused before the request is made
+    call = Call(tmp_path, answered)
+    _full_disk(monkeypatch)
+    with pytest.raises(OSError, match="no space left"):
+        call.run()
+    assert (call.seen, call.guard.row()["unknown"], call.guard.row()["held"]) == (0, "0", "0")
+
+
+class Endless(httpx.SyncByteStream):
+    def __init__(self, block: bytes) -> None:
+        self.block, self.given = block, 0
+
+    def __iter__(self) -> Iterator[bytes]:
+        while self.given < 400:
+            self.given += 1
+            yield self.block
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_an_answer_is_read_only_up_to_its_limit(tmp_path: Path, packed: bool) -> None:
+    packer = zlib.compressobj(wbits=31)
+    body = Endless(packer.compress(b"0" * 60_000_000) + packer.flush() if packed else b"0" * 65_536)
+    call = Call(tmp_path, lambda _: httpx.Response(200, headers={"content-encoding": "gzip"} if packed else {}, stream=body))
+    assert call.refused() == "GATEWAY_RESPONSE_INVALID"
+    assert body.given <= (1 if packed else MAX_RESPONSE_BYTES // 65_536 + 1)
+    assert call.guard.row()["unknown"] == format(most(1), "f")
+
+
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "br", "zstd"])
+def test_an_answer_that_is_packed_twice_or_in_another_way_is_not_unpacked(tmp_path: Path, encoding: str) -> None:
+    body = Endless(b"0" * 1024)
+    call = Call(tmp_path, lambda _: httpx.Response(200, headers={"content-encoding": encoding}, stream=body))
+    assert call.refused() == "GATEWAY_RESPONSE_INVALID" and body.given == 0
+
+
+@pytest.mark.parametrize(("reason", "kept"), [
+    ("stop", "stop"), ("STOP", "stop"), ("MAX_TOKENS", "max_tokens"), ("end_turn", "end_turn"), ("tool_calls", "tool_calls"),
+    ("CustomerAlicePrivate", None), ("AliceSmith", None), ("Customer-Private", None), ("", None)])
+def test_only_a_known_reason_for_the_end_is_kept(reason: str, kept: str | None) -> None:
+    assert finish_word(reason) == kept

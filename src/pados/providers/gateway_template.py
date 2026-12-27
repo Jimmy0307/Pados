@@ -40,6 +40,7 @@ from pados.providers.setup import (
 )
 
 FOLDER = "gateway-contracts"
+_ENV = "secretref://env/"
 OutputField = Literal["max_tokens", "max_completion_tokens"]
 
 
@@ -65,7 +66,7 @@ def contract_document(api: PublicApi) -> dict[str, Any]:
     models = {"method": "GET", "path": "/models"}
     return {
         "schema_version": GATEWAY_CONTRACT_SCHEMA, "provider_id": api.provider_id, "display_name": api.display_name,
-        "base_url": api.base_url, "public_only": True, "auth": {"scheme": "bearer", "auth_ref": f"secretref://env/{api.auth_env}"},
+        "base_url": api.base_url, "public_only": True, "auth": {"scheme": "bearer", "auth_ref": f"{_ENV}{api.auth_env}"},
         "health": {"route": models}, "discovery": {"route": models, "models_path": "data", "id_field": "id"},
         # No model_path: these services answer with a dated name for the model that was asked for.
         "chat": {"route": {"method": "POST", "path": "/chat/completions"}, "request_template": body,
@@ -75,6 +76,24 @@ def contract_document(api: PublicApi) -> dict[str, Any]:
         "timeouts": {"connect_seconds": 5, "read_seconds": api.timeout_seconds, "probe_seconds": 10},
         "max_context_tokens": api.context_tokens,
         "policy": {"max_classification": api.max_classification.value, "execution_enabled": True}}
+
+
+def needs_adding_again(contract: GatewayContract) -> bool:
+    """Whether the contract is what this form wrote before it asked for public addresses. The rule is not switched on
+    for it: the form took a server in a private network too, and nothing in the file tells the two apart."""
+    template, ref = contract.chat.request_template, contract.auth.auth_ref or ""
+    if contract.public_only or contract.is_loopback or not ref.startswith(_ENV):
+        return False
+    read = contract.timeouts.read_seconds
+    api = PublicApi(contract.provider_id, contract.display_name, contract.base_url, ref.removeprefix(_ENV),
+                    contract.max_context_tokens, send_temperature="temperature" in template,
+                    output_field="max_completion_tokens" if "max_completion_tokens" in template else "max_tokens",
+                    max_classification=contract.policy.max_classification, timeout_seconds=int(read))
+    document = {key: value for key, value in contract_document(api).items() if key != "public_only"}
+    try:
+        return parse_gateway_contract(document) == contract
+    except ContractError:
+        return False
 
 
 def _may_be_public(host: str) -> bool:

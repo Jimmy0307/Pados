@@ -18,6 +18,7 @@ from pados.exclusive_inference.config import CONFIG_SCHEMA
 from pados.exclusive_inference.inventory import ProcessFact
 from pados.exclusive_inference.live import config_file, session_store
 from pados.identity.scopes import SESSION_ALLOWED, SESSION_DENIED
+from pados.runtime_plane.plan import gateway_model_ref
 from pados.runtime_plane.spending import LIMIT_REACHED, Limit, SpendingLedger, SpendingRefused
 from tests.runtime_plane.test_runtime_plane_routes import World, world
 
@@ -44,6 +45,29 @@ def test_the_template_writes_a_valid_contract_and_a_provider_that_is_off(world: 
     assert contract.chat.request_template == {"model": "{{model}}", "messages": "{{messages}}",
                                               "max_completion_tokens": "{{max_output_tokens}}"}
     assert make(world).json()["detail"] == "PROVIDER_ID_IN_USE"
+
+
+def _as_before_the_rule(world: World, **edits: Any) -> tuple[bool, str]:
+    """The file as the form wrote it at first, or changed by hand; and whether the page asks to add it again."""
+    item = world.store.load().get("acme")
+    assert item is not None and item.contract_path is not None
+    path = Path(item.contract_path)
+    document = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key != "public_only"}
+    path.write_text(json.dumps({**document, **edits}), encoding="utf-8")
+    contract, before = load_gateway_contract(str(path)), path.read_bytes()
+    [shown] = [row for row in world.client.get("/control/providers").json()["providers"] if row["provider_id"] == "acme"]
+    assert path.read_bytes() == before and contract.public_only is False
+    return shown["gateway"]["add_again"], gateway_model_ref("acme", "m", contract)
+
+
+@pytest.mark.parametrize("form", [{}, {"output_field": "max_completion_tokens", "send_temperature": False,
+                                       "max_classification": "INTERNAL", "timeout_seconds": 90}])
+def test_a_connection_of_the_form_from_before_the_address_rule_is_named_on_the_page(world: World, form: dict[str, Any]) -> None:
+    assert make(world, **form).json()["provider"]["gateway"]["add_again"] is False
+    asked, ref = _as_before_the_rule(world)
+    assert asked is True
+    assert _as_before_the_rule(world)[1] == ref  # the authorization still names the same content
+    assert _as_before_the_rule(world, circuit={"failure_threshold": 9, "open_seconds": 5})[0] is False  # written by a person
 
 
 @pytest.mark.parametrize(("change", "code"), [

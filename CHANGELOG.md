@@ -9,18 +9,28 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - **Fixed:** an answer that rested on a document only through an earlier answer did not record it. After a retry, content of a document
   above the permitted level could reach a cloud model by way of the history. Every answer now records all documents behind it.
 - **Changed:** in a conversation from before this version, earlier answers whose documents are not known stay on this computer. The page says so.
-  A new conversation has no such limit.
+  In a new conversation you can repeat what the cloud model needs to know.
 - **Fixed:** a connection that was switched off, or a price that rose, while a question waited or was about to be repeated did not stop it. Both are
   read again before every attempt, and **Stop** ends the pause before a repeat.
 - **Fixed:** when an attempt was refused after another one may have arrived, the reserved amount of both was given back.
 - **Fixed:** **Add a cloud API** accepted addresses inside a private network. Such an address is refused, also when a name leads to one later
   (`GATEWAY_ADDRESS_NOT_PUBLIC`). Connections made before keep working without this check; add them again to get it.
-- **Fixed:** free text from the headers of a gateway could reach receipts. Only numbers, times and known words are kept.
-- **Fixed:** the search before old document versions are removed followed links out of the stored results. It now stops and removes nothing.
+  The card of such a connection says so. In a network with IPv6 only, public servers behind NAT64 are reachable again.
+- **Fixed:** a gateway that reported negative token counts lowered the money spent, down to a record that blocked every gateway. An unreadable
+  answer or a full disk gave the reserved amount back although the text had left. Now it stays counted, and a damaged sum is counted again.
+- **Fixed:** an answer of a gateway was read to its end before its size was checked. Reading now stops at the limit.
+- **Fixed:** a waiting question was sent with the old limits after a person had lowered them (`MODEL_LIMITS_CHANGED`), and a waiting picture with
+  the old level of its project or for another model than the present one.
+- **Fixed:** free text from the headers of a gateway could reach receipts. Only numbers, times and known words are kept, also for the reason why an answer ended.
+- **Fixed:** the search before old document versions are removed followed links out of the stored results. It now stops and removes nothing,
+  also when the folder of the results is a link itself.
+- **Fixed:** the copy of a file stayed on the disk when PADOS ended before its import was recorded. It is deleted at the next look or import.
+- **Fixed:** imports of two projects that ended at the same moment could together pass the limit for waiting files.
 
 ### Decisions, recovery and signing out
 
 - **Fixed:** the same approval with a reason, sent again after a lost answer, was refused instead of answered with the stored decision.
+- **Fixed:** withdrawing an approval was answered as done already when only the beginning of the request key was the same.
 - **Fixed:** **Decisions** and **Today** did not say when a waiting or running entry was left out of a long list.
 - **Fixed:** an approved request that nobody started was missing under recovery when it had waited more than 14 days for its approval.
 - **Fixed:** two sign-outs at the same moment were recorded as two, and the second one moved the time of the first.
