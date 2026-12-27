@@ -54,6 +54,11 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
                                    "yourself, check the copy (pados backup --verify PLACE) and keep the original until then. / 冷儲存資料夾無法確認新備份在斷電後"
                                    "仍會保留，因此沒有移動任何資料。Windows 無法對網路磁碟做這項確認。請改用這台電腦的磁碟，或自行複製備份並檢查"
                                    "複本（pados backup --verify 位置），檢查完成前請保留原本的備份。",
+    "COLD_STORAGE_OTHERS_MAY_READ": "This place does not keep files private: other people who can open it may be able to read this backup, which "
+                                    "is not encrypted. For such a place use an encrypted backup (pados backup --encrypt). / 這個位置無法限制檔案權限："
+                                    "能開啟它的其他人可能讀得到這份未加密的備份。這類位置請使用加密備份（pados backup --encrypt）。",
+    "STORAGE_PLAN_CHANGED": "something changed since the preview: a file, or whether the place for cold storage keeps files private. Make a new "
+                            "preview and look at it. / 預覽之後有變動：檔案，或冷儲存位置能否限制檔案權限。請重新預覽並查看內容。",
     "BACKUP_OF_THE_WAY_BACK": "The last update made this backup, and PADOS needs it here to go back to the version before. It can be moved after "
                               "the next update. If you want one in cold storage now, make a copy yourself. / 這份備份是上次更新時建立的，PADOS 需要它留在"
                               "這裡才能回到前一個版本。下次更新後就可以移動。若現在就想在冷儲存保留一份，請自行複製。",

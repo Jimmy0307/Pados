@@ -20,6 +20,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 from datetime import UTC, datetime
@@ -153,14 +154,29 @@ def _snapshot(source: Path) -> list[dict[str, Any]]:
             for item in _files(source)]
 
 
+def _is_open_to_others(cold: Path) -> bool:
+    """Whether a folder that PADOS makes in this place can be read by others. Only a look at such a folder tells, so an empty one is made
+    and removed at once. Its name is the one of an unfinished copy: should the removal fail, doctor names it."""
+    probe = cold / f".{secrets.token_hex(8)}{backup_encrypted.PARTIAL}"
+    try:
+        make_folder_as_private_as_possible(probe)
+        try:
+            return others_may_read(probe)
+        finally:
+            probe.rmdir()
+    except OSError as error:
+        raise BackupError(disk_code(error, "COLD_STORAGE_NOT_WRITTEN")) from error
+
+
 def plan_move(settings: Settings, name: str) -> dict[str, Any]:
-    """What a move would copy and then delete; it changes nothing."""
+    """What a move would copy and then delete, and whether others may read the copy; it changes no file."""
     source, target = _places(settings, name)
     if source.resolve() in _backup_of_the_way_back():
         raise BackupError("BACKUP_OF_THE_WAY_BACK")
     verify_set(source.parent, name)
     files = _snapshot(source)
-    body = {"name": name, "from": str(source), "to": str(target), "files": files}
+    is_open = source.is_dir() and _is_open_to_others(target.parent)  # an encrypted backup is one file that nobody can read
+    body = {"name": name, "from": str(source), "to": str(target), "files": files, "others_may_read": is_open}
     return {**body, "bytes": sum(int(str(item["bytes"])) for item in files), "plan_hash": canonical_hash(body)}
 
 
@@ -176,7 +192,7 @@ def apply_move(settings: Settings, name: str, *, plan_hash: str) -> dict[str, An
     except OSError as error:
         raise BackupError(disk_code(error, "COLD_STORAGE_NOT_WRITTEN")) from error
     result: dict[str, Any] = {"status": "MOVED", "name": name, "to": plan["to"], "bytes": plan["bytes"]}
-    if Path(plan["to"]).is_dir() and others_may_read(Path(plan["to"])):  # an encrypted backup is one file that nobody can read
+    if Path(plan["to"]).is_dir() and others_may_read(Path(plan["to"])):
         result["others_may_read"] = True
     return result if kept is None else {**result, "status": "COPIED_ORIGINAL_KEPT", "reason": kept}
 
@@ -191,6 +207,8 @@ def _copy(plan: dict[str, Any]) -> None:
     try:
         if source.is_dir():
             make_folder_as_private_as_possible(staged / target.name)  # this one stays
+            if others_may_read(staged / target.name) != plan["others_may_read"]:  # before the first byte
+                raise BackupError("STORAGE_PLAN_CHANGED")
         for item in plan["files"]:
             copy = staged / item["path"]
             copy.parent.mkdir(parents=True, exist_ok=True)
