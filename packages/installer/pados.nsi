@@ -159,6 +159,7 @@ Function .onInit
   ${EndIf}
   ; An installation that exists is upgraded where it is, with the PADOS_HOME that it has.
   ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+  StrCpy $OldPlace $R0
   ${If} $R0 != ""
   ${AndIf} ${FileExists} "$R0\*.*"
     StrCpy $INSTDIR $R0
@@ -176,8 +177,8 @@ Function .onInit
   StrCpy $Autostart 0
   StrCpy $LinkFile "$SMSTARTUP\$AppId.lnk"
   Call WhoseLink
-  ${If} $LinkOwner == "ours"
-  ${OrIf} $LinkOwner == "gone"
+  ${If} $LinkOwner != ""
+  ${AndIf} $LinkOwner != "other"  ; also one that another program holds now: WriteLink asks again whose it is
     StrCpy $Autostart 1
   ${EndIf}
   ClearErrors

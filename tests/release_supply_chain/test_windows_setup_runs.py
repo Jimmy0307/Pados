@@ -317,6 +317,33 @@ def test_entries_of_a_pados_that_is_not_there_any_more_are_written_again(made: I
     assert made.uninstall() == 0 and not made.menu.exists()
 
 
+def test_an_entry_of_another_program_whose_uninstaller_is_gone_stays(made: Installation) -> None:
+    """Many products have an uninstall.exe: its name alone does not make an entry one of PADOS."""
+    gone = made.program.with_name("another product") / "uninstall.exe"
+    entries = [made.menu / "PADOS.lnk", made.menu / "Uninstall PADOS.lnk", made.menu / "解除安裝 PADOS.lnk", made.autostart]
+    before = {}
+    for entry in entries:
+        assert Path(_shortcut(entry, gone)) == gone
+        before[entry] = entry.read_bytes()
+    for version in ("1.0.0", "2.0.0"):
+        assert made.install(version, None, "/AUTOSTART=yes") == 0, made.reason(9)
+        assert {entry: entry.read_bytes() for entry in entries} == before and re.search(OTHERS, made.reason(9)), made.reason(9)
+    assert made.uninstall() == 0 and {entry: entry.read_bytes() for entry in entries if entry.is_file()} == before
+
+
+def test_the_uninstall_entry_of_a_pados_that_was_deleted_by_hand_is_written_again(made: Installation) -> None:
+    """Windows still has the place where it was."""
+    old = made.program.with_name("deleted by hand")
+    assert made.install("1.0.0", old) == 0, made.reason()
+    names = {path.name for path in made.menu.iterdir()}
+    shutil.rmtree(old)
+    assert made.install("2.0.0") == 0 and not made.reason(), made.reason(9)
+    assert {path.name for path in made.menu.iterdir()} == names and len(names) == 5
+    for entry in made.menu.iterdir():
+        assert os.path.samefile(Path(_shortcut(entry)).parent, made.program), entry
+    assert made.uninstall() == 0 and not made.menu.exists()
+
+
 def test_a_folder_below_one_that_other_accounts_can_change_is_refused(made: Installation) -> None:
     shared = Path(os.environ.get("PUBLIC", "C:/Users/Public")) / f"{made.app} 驗收 ไทย"  # inherits rights of every account
     shared.mkdir()
