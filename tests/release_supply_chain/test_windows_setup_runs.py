@@ -58,7 +58,8 @@ def _remove_entries_without_a_program() -> None:
 
     at_work = _command_lines()
 
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL) as entries:
+    names: list[str] = []
+    with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL) as entries:  # a new account has none
         names = [winreg.EnumKey(entries, number) for number in range(winreg.QueryInfoKey(entries)[0])]
     for name in names:
         if not re.fullmatch(r"PADOS-test-[0-9a-f]{8}", name):
