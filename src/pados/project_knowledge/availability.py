@@ -120,6 +120,8 @@ class OperationalProjects:
     def mentioned(self, project: UUID, names: Collection[str]) -> set[str]:
         """Files first and databases last: a result is a record only when its row is committed, after its file."""
         roots = [artifact_root(self._settings) / "worker_jobs"]
+        if roots[0].is_symlink() or roots[0].is_junction():  # the owner names the folder around it, never this one
+            raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN")
         if self._settings.product_object_root:
             roots.append(Path(self._settings.product_object_root).expanduser().resolve())
         in_files = places_in_files(roots, names)

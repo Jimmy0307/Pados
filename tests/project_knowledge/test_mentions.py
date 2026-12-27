@@ -12,6 +12,8 @@ import pytest
 
 from pados.install.database import LaneState
 from pados.project_knowledge import availability
+from pados.project_knowledge.errors import KnowledgeError
+from tests.windows_links import create_link_or_skip
 
 PROJECT, OWN_JOB, OTHER_JOB = uuid4(), str(uuid4()), str(uuid4())
 EVIDENCE, DIGEST, OWN_OBJECT, OTHER_OBJECT = str(uuid4()), "ab" * 32, "01" * 32, "02" * 32
@@ -51,3 +53,13 @@ def test_a_digest_in_a_file_counts_for_the_project_of_the_file(projects: Any, tm
     _write(tmp_path, where, f"{EVIDENCE} sha256:{DIGEST}")
     assert projects.mentioned(PROJECT, {EVIDENCE, DIGEST}) == ({EVIDENCE, DIGEST} if own else {EVIDENCE})
     assert order == ["files", "database"]
+
+
+def test_a_folder_of_the_jobs_that_leads_elsewhere_is_not_read(projects: Any, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path, "elsewhere/private.txt", f"someone else's notes {EVIDENCE}")
+    create_link_or_skip(tmp_path / "elsewhere", tmp_path / "worker_jobs", directory=True)
+    monkeypatch.setattr(availability, "mentioned", lambda *_: availability.InDatabase(set(), set(), set()))
+    monkeypatch.setattr(availability, "places_in_files", lambda *_: pytest.fail("files were read"))
+    with pytest.raises(KnowledgeError, match="KNOWLEDGE_REFERENCES_UNKNOWN"):
+        projects.mentioned(PROJECT, {EVIDENCE})
