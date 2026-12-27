@@ -100,7 +100,7 @@ async function main(argv = process.argv.slice(2), environment = process.env) {
     return 0;
   }
   if (name === '--version' || name === '-v') return main(['version', ...rest], env);
-  const command = COMMANDS[name];
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : null; // not `constructor`
   let flags = {};
   try {
     if (!command) throw new PadosError('USAGE', { cause: `Unknown command "${name}".`, exitCode: 2 });
@@ -118,7 +118,7 @@ async function main(argv = process.argv.slice(2), environment = process.env) {
     return await command.run(ctx);
   } catch (error) {
     const debug = debugEnabled(flags, env);
-    const headline = HEADLINES[name] || 'PADOS could not complete the command.';
+    const headline = (command && HEADLINES[name]) || 'PADOS could not complete the command.';
     if (flags.json) process.stdout.write(`${JSON.stringify(answerFor(error, debug), null, 2)}\n`);
     if (!flags.json || !(error instanceof PadosError)) {
       process.stderr.write(`${formatFailure(error, { headline, debug })}\n`);

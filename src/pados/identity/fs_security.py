@@ -31,6 +31,7 @@ OS-attested channel (design §5, not implemented).
 """
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import sys
@@ -156,7 +157,7 @@ if sys.platform == "win32":
         finally:
             _kernel32.CloseHandle(process_handle)
 
-    def create_private_directory(path: Path) -> None:
+    def create_private_directory(path: Path, *, exist_ok: bool = True) -> None:
         """Create ``path`` with the protected descriptor from its first moment (no window with an inherited ACL)."""
         descriptor = wintypes.LPVOID()
         if not _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -168,6 +169,8 @@ if sys.platform == "win32":
                 error = ctypes.get_last_error()
                 if error != _ERROR_ALREADY_EXISTS:
                     raise OSError(error, "CreateDirectoryW failed")  # an ordinary I/O failure, not a policy one
+                if not exist_ok:
+                    raise FileExistsError(errno.EEXIST, "the folder is there already")
         finally:
             _kernel32.LocalFree(descriptor)
 
@@ -268,15 +271,17 @@ def problem(path: Path) -> str | None:
     return posix_problem(path)
 
 
-def make_private_directory(path: Path) -> None:
+def make_private_directory(path: Path, *, exist_ok: bool = True) -> None:
     """Create the store directory owner-only from creation (parents are created normally)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
-        create_private_directory(path)
+        create_private_directory(path, exist_ok=exist_ok)
         return
     try:
         os.mkdir(path, 0o700)
     except FileExistsError:
+        if not exist_ok:
+            raise
         return
     os.chmod(path, 0o700)  # the umask may have narrowed further, never widened; make it exact
 

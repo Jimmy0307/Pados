@@ -1248,7 +1248,7 @@ def storage_move_backup(
     confirm: Annotated[str, typer.Option("--confirm", help="The plan hash of the preview.")] = "",
 ) -> None:
     """Preview the move of one backup to PADOS_COLD_STORAGE_ROOT. Copies, checks and moves only with --confirm."""
-    from pados.install.backup_errors import BackupError
+    from pados.install.backup_errors import KEY_MESSAGES, BackupError
     from pados.operations import backup_sets
 
     settings = get_settings()
@@ -1260,6 +1260,8 @@ def storage_move_backup(
     except BackupError as error:
         raise _storage_refusal(error) from None
     typer.echo(f"{plan['from']} -> {plan['to']} files={len(plan['files'])} bytes={plan['bytes']}")
+    if plan["others_may_read"]:
+        typer.echo(KEY_MESSAGES["COLD_STORAGE_OTHERS_MAY_READ"])
     typer.echo("Nothing was moved. To copy, check the copy and then delete the original:")
     typer.echo(f"pados storage move-backup \"{name}\" --confirm {plan['plan_hash']}")
 

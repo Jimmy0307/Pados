@@ -23,3 +23,9 @@ test('a copy that others may read is not called private', () => {
   assert.equal(text(moved), 'Moved to E:/cold/monday.');
   assert.match(text({ ...moved, others_may_read: true }), /others? .*may be able to read[^]*--encrypt[^]*未加密/);
 });
+
+test('the preview says that others may read the copy, before the command that moves it', () => {
+  const plan = { name: 'monday', from: 'a', to: 'b', files: [], bytes: 0, plan_hash: HASH, others_may_read: false };
+  assert.doesNotMatch(text(plan), /may be able to read/);
+  assert.match(text({ ...plan, others_may_read: true }), /may be able to read[^]*未加密[^]*move-backup "monday" --confirm/);
+});

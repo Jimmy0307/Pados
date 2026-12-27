@@ -156,7 +156,6 @@ def test_a_place_that_cannot_keep_our_rights_gets_the_backup_and_says_so(setting
                                                                          kind: str, error: OSError) -> None:
     """A network share that does not know this account. It is as open as a USB stick with FAT, where the move goes on, too."""
     source = (_plain if kind == "PLAIN" else _encrypted)(tmp_path / "backups", "monday")
-    plan = backup_sets.plan_move(settings, "monday")
 
     def refused(_path: Path) -> None:
         raise error
@@ -164,11 +163,53 @@ def test_a_place_that_cannot_keep_our_rights_gets_the_backup_and_says_so(setting
     monkeypatch.setattr(private_folders, "_create", refused)
     previous = os.umask(0o022)
     try:
+        plan = backup_sets.plan_move(settings, "monday")
+        assert plan["others_may_read"] is (kind == "PLAIN") and list((tmp_path / "cold").iterdir()) == []
         result = backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
     finally:
         os.umask(previous)
     assert result["status"] == "MOVED" and not source.exists()
     assert result.get("others_may_read", False) is (kind == "PLAIN")
+
+
+def test_nothing_readable_is_written_when_the_place_is_more_open_than_the_preview_said(settings: Settings, tmp_path: Path,
+                                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _plain(tmp_path / "backups", "monday")
+    plan, create, made = backup_sets.plan_move(settings, "monday"), private_folders._create, list[Path]()
+    assert plan["others_may_read"] is False
+    monkeypatch.setattr(shutil, "copyfile", lambda *_: pytest.fail("no byte may be written"))
+
+    def refused_after(count: int) -> None:
+        made.clear()
+
+        def refused(path: Path) -> None:
+            made.append(path)
+            if len(made) > count:
+                raise PermissionError(13, "access denied")
+            create(path)
+
+        monkeypatch.setattr(private_folders, "_create", refused)
+
+    previous = os.umask(0o022)
+    try:
+        for count in (0, 1):  # already at the second look, or only at the folder of the copy
+            refused_after(count)
+            with pytest.raises(BackupError, match="STORAGE_PLAN_CHANGED"):
+                backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+            assert source.exists() and list((tmp_path / "cold").iterdir()) == []
+    finally:
+        os.umask(previous)
+
+
+def test_a_place_that_takes_no_folder_is_named_at_the_preview(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _plain(tmp_path / "backups", "monday")
+
+    def refused(*_: object, **__: object) -> None:
+        raise PermissionError(13, "access denied")
+
+    monkeypatch.setattr(backup_sets, "make_folder_as_private_as_possible", refused)
+    with pytest.raises(BackupError, match="COLD_STORAGE_NOT_WRITTEN"):
+        backup_sets.plan_move(settings, "monday")
 
 
 def test_a_private_copy_says_nothing_about_others(settings: Settings, tmp_path: Path) -> None:

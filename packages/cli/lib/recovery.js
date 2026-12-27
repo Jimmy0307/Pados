@@ -14,6 +14,10 @@ const services = require('./services');
 
 const DATA_TIMEOUT_MS = 4 * 3600 * 1000;
 
+const OTHER_DATABASES = 'BACKUP_OF_OTHER_DATABASES'; // update_safety.py: said before the undo changes anything
+const GIVEN_UP = 'NOTE: A rollback with the backup was not carried out, because PADOS uses other databases than the ones in that backup (for example a restored copy). '
+  + 'Nothing was changed, and PADOS stays at its version. / 先前要求的「連同備份回到前一版」沒有執行，因為 PADOS 目前使用的資料庫與那份備份不同（例如還原的副本）。沒有變更任何資料，版本維持不變。';
+
 const exchangeFile = (home) => path.join(layout(home).state, 'database-exchange.json');
 
 function interrupted(home) {
@@ -83,6 +87,11 @@ async function recover(ctx) {
   } finally {
     if (database.managed) call(ctx, runtime, 'stop');
   }
+  if (result.code === OTHER_DATABASES && pending && pending.kind === 'rollback') {
+    writeCurrent(ctx.home, withoutPending(current)); // it could never succeed, and it kept every command out, also `restore --switch-back`
+    process.stderr.write(`${GIVEN_UP}\n`);
+    return 'ROLLBACK_GIVEN_UP';
+  }
   if (result.ok !== true) {
     throw new PadosError('UPDATE_NOT_UNDONE', { details: result,
       cause: `An update was interrupted, and the databases could not be put back yet (${result.code}).${pending && pending.backup ? whereTheBackupIs(pending.backup) : ''}` });
@@ -93,4 +102,4 @@ async function recover(ctx) {
   return pending.kind === 'rollback' ? 'ROLLBACK_COMPLETED' : 'UPDATE_TAKEN_BACK';
 }
 
-module.exports = { interrupted, begin, recover, activated, withoutPending };
+module.exports = { OTHER_DATABASES, interrupted, begin, recover, activated, withoutPending };

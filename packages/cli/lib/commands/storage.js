@@ -40,7 +40,7 @@ function text(result) {
     return lines.join('\n');
   }
   if (result.plan_hash) {
-    return `${result.from} -> ${result.to} (${result.files.length} files, ${result.bytes} bytes). Nothing was moved. To move it:\n`
+    return `${result.from} -> ${result.to} (${result.files.length} files, ${result.bytes} bytes). Nothing was moved.${result.others_may_read ? `\n${OTHERS_MAY_READ}\n` : ' '}To move it:\n`
       + `  pados storage move-backup "${result.name}" --confirm ${result.plan_hash}`;
   }
   const done = result.status === 'MOVED' ? `Moved to ${result.to}.`

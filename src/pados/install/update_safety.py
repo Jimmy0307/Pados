@@ -155,7 +155,9 @@ def _own_databases(settings: Settings, numbers: set[str]) -> set[str]:
 
 
 def _number_of(folder: Path) -> str | None:
-    """The number in the mark of a folder that an undo made. One that was renamed or copied is somebody's own."""
+    """The number in the mark of a folder that an undo made. One that was renamed or copied is somebody's own, and so is a link."""
+    if backup.is_link(folder):
+        return None
     try:
         mark = json.loads((folder / SCRATCH_MARK).read_text(encoding="utf-8"))
         return str(mark["undo"]) if mark["schema"] == SCRATCH_SCHEMA and mark["folder"] == folder.name else None
@@ -238,13 +240,25 @@ def recover(settings: Settings, home: Path, source: Path | None) -> dict[str, An
     return undo(settings, home, source)
 
 
-def undo(settings: Settings, home: Path, source: Path) -> dict[str, Any]:
-    """Give the databases back their content of the backup. A lane that was empty then is empty again."""
-    manifest, stamp = backup.verify(source), _stamp()
+def _same_databases(settings: Settings, manifest: dict[str, Any]) -> dict[str, str]:
+    """The databases in use, when the backup is of them. An activated restore uses others, under other names."""
     current = {lane.name: lane.database for lane in database.managed_lanes(settings)}
     saved = {str(item["lane"]): str(item["database"]) for item in manifest["databases"]}
     if not saved or any(current.get(lane) != name for lane, name in saved.items()):
         raise BackupError("BACKUP_OF_OTHER_DATABASES")
+    return current
+
+
+def check(settings: Settings, source: Path) -> dict[str, Any]:
+    """What ``undo`` would refuse, before a command writes down that it began."""
+    _same_databases(settings, backup.verify(source))
+    return {"status": "SAME_DATABASES"}
+
+
+def undo(settings: Settings, home: Path, source: Path) -> dict[str, Any]:
+    """Give the databases back their content of the backup. A lane that was empty then is empty again."""
+    manifest, stamp = backup.verify(source), _stamp()
+    current = _same_databases(settings, manifest)
     if {backup_targets.restored_name(name, f"undo{stamp}") for name in current.values()} & _names(settings):
         raise BackupError("RESTORE_DATABASE_EXISTS")
     number = secrets.token_hex(16)

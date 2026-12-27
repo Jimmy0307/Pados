@@ -152,7 +152,8 @@ The backup of the last update stays where it is (`BACKUP_OF_THE_WAY_BACK`), beca
 there. It can be moved after the next update.
 
 The copy is private to your account, where the file system of that disk knows rights; FAT and exFAT, common on USB sticks, do
-not, and other places can refuse them. The backup is moved all the same, and the command says that others may be able to read it. Use an
+not, and other places can refuse them. The preview finds this out (it makes an empty folder there and removes it) and says before you confirm
+that others may be able to read the copy; if the place turns out to be different at the move, nothing is copied (`STORAGE_PLAN_CHANGED`). Use an
 encrypted backup there. A disk that cannot keep two names apart that differ only in capital letters refuses such a
 backup (`COLD_STORAGE_NAMES_COLLIDE`), and nothing is moved.
 

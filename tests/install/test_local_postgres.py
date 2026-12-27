@@ -87,6 +87,27 @@ def test_a_folder_that_no_setup_marked_is_never_stopped_or_removed(tmp_path: Pat
     assert local_postgres.unproven_staging(tmp_path) == [str(key), str(cluster.data.parent / "new-deadbeef")]
 
 
+@pytest.mark.parametrize("there", ["folder", "empty folder", "key", "mark"])
+def test_a_setup_that_draws_a_name_in_use_takes_another(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, there: str) -> None:
+    cluster, made = Cluster(tmp_path, Any18(tmp_path)), list[str]()
+    place = cluster.data.parent
+    place.mkdir(parents=True)
+    mine = place / {"folder": "new-deadbeef/base.txt", "key": "new-deadbeef.key", "mark": "new-deadbeef.mark"}.get(there, "new-deadbeef")
+    if there == "empty folder":
+        mine.mkdir()
+    else:
+        mine.parent.mkdir(exist_ok=True)
+        mine.write_text("mine", encoding="utf-8")
+    drawn = iter(["deadbeef", "deadbeef", "0badcafe"])
+    monkeypatch.setattr(local_postgres.secrets, "token_hex", lambda _size: next(drawn))
+    monkeypatch.setattr(Cluster, "_run", lambda _self, _name, arguments, **__: made.append(arguments[1]) or 1)
+    with pytest.raises(PostgresError, match="POSTGRES_NOT_CREATED"):
+        cluster.create(in_memory(tmp_path), 0)
+    assert mine.exists() and (mine.is_dir() or mine.read_text(encoding="utf-8") == "mine")
+    assert len(made) == 1 and made[0].endswith("new-0badcafe")
+    assert [path.name for path in place.iterdir()] == [mine.relative_to(place).parts[0]]
+
+
 def test_a_marked_folder_whose_server_does_not_stop_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cluster = Cluster(tmp_path, Any18(tmp_path))
     left = cluster.data.parent / "new-0123abcd"
