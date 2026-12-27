@@ -10,7 +10,7 @@ const { isId, isInfo } = require('./lifecycle-lock');
 const { readManifestOrNull } = require('./runtime');
 
 const TEMPORARY = String.raw`\.(?:NAME)\.[0-9a-f]{12}\.tmp`; // src/pados/install/config_edit.py
-const STATE = ['lifecycle\\.id', 'lifecycle\\.json', 'services\\.json', 'services\\.json\\.tmp', 'api\\.stop', 'api\\.localhost', 'desktop\\.stop',
+const STATE = ['services\\.json', 'services\\.json\\.tmp', 'api\\.stop', 'api\\.localhost', 'desktop\\.stop',
   '(?:desktop|postgres|data-work|migration)\\.lock', 'setup-unfinished', 'address-changed\\.json', 'new-place\\.json',
   'database-exchange\\.json', 'database-undo\\.json'].join('|');
 const STATE_FILE = new RegExp(`^(?:${STATE}|${TEMPORARY.replace('NAME', STATE)})$`);
@@ -57,9 +57,10 @@ function namedVersions(home) {
   return new Set([current.version, current.directory, current.previous, ...history.flatMap((item) => [item?.version, item?.directory])].filter(Boolean));
 }
 
-// The files that a command makes for its lock (lifecycle-lock.js), in whatever folder it was pointed at.
-function isLockFile(file) {
-  return (path.basename(file) === 'lifecycle.id' && isId(file)) || (path.basename(file) === 'lifecycle.json' && isInfo(file));
+// The files that a command makes for its lock (lifecycle-lock.js), in whatever folder it was pointed at. A project can have files of
+// these names, so the content decides. An empty note is what a killed command leaves in an installation.
+function isLockFile(file, known) {
+  return (path.basename(file) === 'lifecycle.id' && isId(file)) || (path.basename(file) === 'lifecycle.json' && (isInfo(file) || (known && isFile(file) && lstat(file).size === 0)));
 }
 
 // A copy of the program that was not finished, or was put aside. It can lack its manifest.
@@ -94,7 +95,7 @@ function rules(home) {
     runtime: (target, name, folder) => (folder ? isProgramCopy(target) || versions.has(name) || (known && isHalfCopy(target, name)) : known && RUNTIME_FILE.test(name)),
     cache: (target, name, folder) => known && folder && isUndoFolder(target, name),
     'cache/contained': (target, name, folder) => known && folder && isContainedCopy(target, name),
-    state: (target, name, folder) => (folder ? known && name === 'postgres-users' && filesBelow(target).every((file) => /^\d+-\d+$/.test(file)) : (known && STATE_FILE.test(name)) || isLockFile(target)),
+    state: (target, name, folder) => (folder ? known && name === 'postgres-users' && filesBelow(target).every((file) => /^\d+-\d+$/.test(file)) : (known && STATE_FILE.test(name)) || isLockFile(target, known)),
   };
 }
 
@@ -107,7 +108,7 @@ function look(root, isOwn, inside = {}) {
     const target = path.join(root, name);
     const folder = isFolder(target);
     if (folder && holdsNothing(target)) return { own: [target], others: [] };
-    if (folder && inside[name]) return look(target, inside[name]);
+    if (folder && Object.hasOwn(inside, name)) return look(target, inside[name]);
     return (folder || isFile(target)) && isOwn(target, name, folder) ? { own: [target], others: [] } : { own: [], others: [target] };
   });
   const others = entries.flatMap((item) => item.others);

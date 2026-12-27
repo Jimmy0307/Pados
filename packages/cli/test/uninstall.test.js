@@ -96,6 +96,29 @@ test('a folder of the cache is only ours with what PADOS writes into it', (t) =>
   assert.ok(!fs.existsSync(path.join(cache, 'undo-20261227010000')) && !fs.existsSync(path.join(cache, 'undo-20261226010000')));
 });
 
+test('a folder that is named like something of JavaScript is no folder of PADOS', (t) => {
+  for (const home of [path.join(temporary(t), 'project'), installation(temporary(t))]) {
+    const mine = ['constructor', 'toString', '__proto__', 'hasOwnProperty'].map((name) => put(path.join(home, 'cache', name, 'source.txt'), 'mine'));
+    const plan = uninstall(home, '--apply');
+    for (const file of mine) assert.ok(fs.existsSync(file), file);
+    assert.deepEqual(plan.not_made_by_pados.sort(), mine.map((file) => path.dirname(file)).sort());
+  }
+  for (const word of ['constructor', '__proto__']) {
+    const answer = runCli([word]);
+    assert.equal(answer.status, 2);
+    assert.match(answer.stderr, /^PADOS could not complete the command\.\n[^]*Unknown command/);
+  }
+});
+
+test('a note or a number of somebody else stays in an installation too', (t) => {
+  const home = installation(temporary(t));
+  const file = put(path.join(home, 'state', 'lifecycle.json'), '{"mine": true}');
+  const copy = put(path.join(home, 'state', '.lifecycle.json.0123456789ab.tmp'), 'mine');
+  assert.deepEqual(uninstall(home, '--apply').not_made_by_pados.sort(), [copy, file].sort());
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"mine": true}');
+  assert.deepEqual(fs.readdirSync(path.join(home, 'state')).sort(), [path.basename(copy), 'lifecycle.json']);
+});
+
 test('an uninstall writes nothing into a folder that is not of PADOS', (t) => {
   const root = temporary(t);
   for (const [name, content] of [['lifecycle.json', '{"mine": true}'], ['lifecycle.json', '{"command": "build", "pid": 4, "mine": 1}'], ['lifecycle.id', 'my own number']]) {
