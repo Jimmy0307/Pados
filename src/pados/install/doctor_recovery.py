@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from pados.config import Settings, artifact_root
-from pados.install import backup_targets, database
+from pados.install import backup, backup_targets, database
 from pados.install.backup_errors import BackupError
 
 MIN_FREE_BYTES = 64 * 1024 * 1024
@@ -83,7 +83,8 @@ def _unfinished_databases(settings: Settings) -> list[str]:
 
 
 def _restore_folders() -> list[Path]:
-    return sorted(Path(tempfile.gettempdir()).glob(f"{backup_targets.SCRIPT_PREFIX}*"))
+    """Not a link: a restore makes none, and what lies behind it is nobody's business here."""
+    return sorted(path for path in Path(tempfile.gettempdir()).glob(f"{backup_targets.SCRIPT_PREFIX}*") if not backup.is_link(path))
 
 
 def _is_filled_folder(path: Path) -> bool:

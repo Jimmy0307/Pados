@@ -155,7 +155,9 @@ def _own_databases(settings: Settings, numbers: set[str]) -> set[str]:
 
 
 def _number_of(folder: Path) -> str | None:
-    """The number in the mark of a folder that an undo made. One that was renamed or copied is somebody's own."""
+    """The number in the mark of a folder that an undo made. One that was renamed or copied is somebody's own, and so is a link."""
+    if backup.is_link(folder):
+        return None
     try:
         mark = json.loads((folder / SCRATCH_MARK).read_text(encoding="utf-8"))
         return str(mark["undo"]) if mark["schema"] == SCRATCH_SCHEMA and mark["folder"] == folder.name else None

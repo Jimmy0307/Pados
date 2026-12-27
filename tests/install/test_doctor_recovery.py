@@ -2,6 +2,8 @@
 """Injected failures: each one gets its own code and a next step, and nothing is changed by looking."""
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -21,6 +23,15 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "home" / "runtime").mkdir(parents=True)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
     return tmp_path / "home"
+
+
+def link_folder(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def _settings(home: Path, **values: str) -> Settings:
@@ -85,6 +96,30 @@ def test_only_what_a_restore_marked_is_named_for_deletion(home: Path) -> None:
     assert doctor_recovery.check_unproven_restores()[0]["status"] == "PASS"  # nothing in it looks like a script of a restore
     shutil.rmtree(temporary / "pados-restore-research")
     assert doctor_recovery.check_unproven_restores() == []
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_the_doctor_does_not_look_through_a_link(home: Path, tmp_path: Path, marked: bool) -> None:
+    link, outside = Path(tempfile.gettempdir()) / "pados-restore-research", tmp_path / "pados-restore-research"
+    outside.mkdir()
+    (outside / "restore.sql").write_text("mine", encoding="utf-8")
+    if marked:
+        backup_targets.mark_scratch(outside)
+    link_folder(link, outside)
+    assert doctor_recovery.check_unproven_restores() == []
+    assert "temporary" not in (doctor_recovery.check_interrupted_restore(_settings(home), reachable=False).get("details") or {})
+
+
+def test_the_mark_of_an_undo_is_not_read_through_a_link(home: Path, tmp_path: Path) -> None:
+    name, number = "undo-20261227010101", "a" * 32
+    outside = tmp_path / name
+    outside.mkdir()
+    (outside / update_safety.SCRATCH_MARK).write_text(
+        json.dumps({"schema": update_safety.SCRATCH_SCHEMA, "folder": name, "undo": number}), encoding="utf-8")
+    assert update_safety._number_of(outside) == number
+    (home / "cache").mkdir()
+    link_folder(home / "cache" / name, outside)
+    assert update_safety._own_folders(home, {number}) == set()
 
 
 def test_a_folder_of_a_database_setup_without_its_mark_is_named(home: Path) -> None:
