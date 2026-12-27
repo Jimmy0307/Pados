@@ -2,7 +2,7 @@
 """Choosing projects by number and name."""
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -42,8 +42,19 @@ def choose_projects(dialogue: Dialogue, settings: Settings, allowed: Collection[
     return tuple(projects[at] for at in dialogue.choose_some("projects.title", [shown(item) for item in projects]))
 
 
-def say_too_high(dialogue: Dialogue, projects: Sequence[Project], ceiling: DataClassification) -> None:
-    """A permission up to a level does not reach a project above it, so the person hears it before agreeing."""
+def within(dialogue: Dialogue, projects: Sequence[Project], ceiling: DataClassification) -> tuple[Project, ...]:
+    """The projects that a permission up to this level reaches. The others are named and are no part of it."""
     above = [item.name for item in projects if not ceiling.permits(item.level)]
     if above:
         dialogue.say("projects.too_high", projects=dialogue.names(above), level=dialogue.text(f"level.{ceiling.value}"))
+    if len(above) == len(projects):
+        dialogue.say("projects.none_left")
+        raise LeftSetup
+    return tuple(item for item in projects if ceiling.permits(item.level))
+
+
+def project_names(dialogue: Dialogue, settings: Settings, ids: Iterable[str]) -> dict[str, str]:
+    """A name for every id of a permission, also for all projects and for one that is not there any more."""
+    known = {item.project_id: item.name for item in load_projects(settings)}
+    known["*"] = dialogue.text("projects.every")
+    return {item: known.get(item) or dialogue.text("projects.gone", project=item) for item in ids}

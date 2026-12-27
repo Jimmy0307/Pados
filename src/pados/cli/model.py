@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -138,25 +139,32 @@ def model_endpoint(settings: Settings, profile: ModelCapabilityProfile) -> str:
 
 def authorize_model(settings: Settings, model_ref: str, projects: tuple[str, ...]) -> NodeRegistration:
     endpoint = model_endpoint(settings, _measured(settings, model_ref))
-    return grant(settings, model_ref, projects, endpoint=endpoint, node_name="local-model",
-                 ceiling=DataClassification.INTERNAL)
+    return grant(settings, registration(model_ref, projects, endpoint=endpoint, node_name="local-model",
+                                        ceiling=DataClassification.INTERNAL))
 
 
-def grant(settings: Settings, model_ref: str, projects: tuple[str, ...], *, endpoint: str, node_name: str,
-          ceiling: DataClassification) -> NodeRegistration:
-    path = _registry_path(settings)
-    node_id = _node_id(model_ref)
+def registration(model_ref: str, projects: tuple[str, ...], *, endpoint: str, node_name: str,
+                 ceiling: DataClassification) -> NodeRegistration:
+    """One registration per model, so that a project allowed to use one model is not given another."""
+    return NodeRegistration(
+        node_id=_node_id(model_ref), node_name=node_name, endpoint=endpoint, auth_ref=LOCAL_MODEL_AUTH_REF,
+        authorized=True, allowed_capabilities=(NodeCapability.LOCAL_INFERENCE,), max_classification=ceiling,
+        project_ids=projects, allowed_models=(model_ref,), security_profile=SecurityProfile.LOCAL_SINGLE_USER)
 
+
+def with_grant(registry: NodeRegistry, node: NodeRegistration) -> NodeRegistry:
+    """The registry after this permission. The projects that the model had stay."""
+    before = _authorized_projects(registry, node.allowed_models[0])
+    return with_node(registry, node.model_copy(update={"project_ids": tuple(dict.fromkeys((*before, *node.project_ids)))}))
+
+
+def grant(settings: Settings, node: NodeRegistration, check: Callable[[NodeRegistry], None] = lambda _registry: None) -> NodeRegistration:
+    """Write the permission. ``check`` sees the document under its lock and may refuse."""
     def add(registry: NodeRegistry) -> NodeRegistry:
-        # One registration per model, so that a project allowed to use one model is not given another.
-        before = _authorized_projects(registry, model_ref)
-        return with_node(registry, NodeRegistration(
-            node_id=node_id, node_name=node_name, endpoint=endpoint, auth_ref=LOCAL_MODEL_AUTH_REF,
-            authorized=True, allowed_capabilities=(NodeCapability.LOCAL_INFERENCE,),
-            max_classification=ceiling, project_ids=tuple(dict.fromkeys((*before, *projects))),
-            allowed_models=(model_ref,), security_profile=SecurityProfile.LOCAL_SINGLE_USER))
+        check(registry)
+        return with_grant(registry, node)
 
-    return next(item for item in change_registry(path, add).nodes if item.node_id == node_id)
+    return next(item for item in change_registry(_registry_path(settings), add).nodes if item.node_id == node.node_id)
 
 
 def revoke_model(settings: Settings, model_ref: str) -> int:

@@ -25,8 +25,10 @@ from pados.providers.execution_binding import ExecutionIntent
 from pados.providers.factory import ProviderNotConfiguredError, build_chat_provider
 from pados.runtime_plane.models import measurements_dir, reports
 
+TRIP = "525f8168-efec-4818-99ac-b00a03d6accd"
 HOUSE, OFFICE = "325f8168-efec-4818-99ac-b00a03d6accd", "425f8168-efec-4818-99ac-b00a03d6accd"
-PROJECTS = (projects.Project(HOUSE, "家裡", DataClassification.INTERNAL), projects.Project(OFFICE, "公司", DataClassification.CONFIDENTIAL))
+PROJECTS = (projects.Project(HOUSE, "家裡", DataClassification.INTERNAL), projects.Project(OFFICE, "公司", DataClassification.CONFIDENTIAL),
+            projects.Project(TRIP, "旅行", DataClassification.INTERNAL))
 Type = Callable[..., list[str]]
 
 
@@ -105,9 +107,9 @@ def test_a_second_run_asks_only_what_is_new(home: Any, keys: Type, capsys: pytes
     said = capsys.readouterr().out
     assert "qwen3:8b - 已允許使用" in said and "家裡（內部、已允許）" in said and "不需要再次允許" in said
     assert len(reports(settings)) == 1 and granted(settings) == [(HOUSE,)]
-    keys("1", "1", "1 2", "yes")
-    assert run(settings) == 0 and granted(settings) == [(HOUSE, OFFICE)]
-    assert "「公司」" not in said and "公司 的資料等級高於" in capsys.readouterr().out
+    left = keys("1", "1", "1 2 3", "yes")
+    assert run(settings) == 0 and left == [] and granted(settings) == [(HOUSE, TRIP)]
+    assert "「公司」" not in said and "這次不包含 公司：資料等級高於" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("answers", [("1", "1", "yes", "1", ""), ("1", "1", "yes", "1", "y"), ("1", "1", "yes", "1", "YES please"),
@@ -165,7 +167,7 @@ def test_an_earlier_permission_is_named_before_registering_brings_it_back(home: 
     Path(settings.model_catalog_path).unlink()
     left = keys("1", "1", "")
     assert run(settings) == 0 and left == [] and not Path(settings.model_catalog_path).exists()
-    assert "您以前允許過這個模型用於 1 個專案" in capsys.readouterr().out
+    assert "您以前允許過這個模型用於：家裡" in capsys.readouterr().out
 
 
 def test_another_work_model_is_replaced_only_after_a_yes(home: Any, keys: Type, capsys: pytest.CaptureFixture[str]) -> None:
@@ -174,7 +176,7 @@ def test_another_work_model_is_replaced_only_after_a_yes(home: Any, keys: Type, 
     keys("1", "1", "yes", "1", "yes", "")
     run(settings)
     said = capsys.readouterr().out
-    assert read_config(file)["PADOS_CHAT_MODEL"] == "other:1b" and said.index("摘要等工作：可以使用") < said.index("目前使用「other:1b」")
+    assert read_config(file)["PADOS_CHAT_MODEL"] == "other:1b" and said.index("摘要等工作：可以使用") < said.index("目前使用「ollama / other:1b」")
     keys("1", "1", "1", "yes")
     run(settings)
     assert read_config(file)["PADOS_CHAT_MODEL"] == "qwen3:8b"

@@ -7,14 +7,13 @@ without them they answer ``LOCAL_MODEL_NOT_READY`` although the model is measure
 from __future__ import annotations
 
 import os
-
-import typer
+from pathlib import Path
 
 from pados.cli.ai_setup.dialogue import Dialogue
 from pados.config import Settings
 from pados.install.config_edit import update_config
 from pados.install.envfile import read_config
-from pados.install.home import config_file, installed_home
+from pados.install.home import config_file
 from pados.providers.execution_binding import (
     MEASURED_INELIGIBLE,
     ExecutionBindingRefused,
@@ -30,22 +29,24 @@ def with_model(settings: Settings, model: str) -> Settings:
     return settings.model_copy(update={"chat_provider": OLLAMA, "chat_model": model})
 
 
-def set_work_model(dialogue: Dialogue, settings: Settings, model: str) -> bool:
+def lines_for_checkout(settings: Settings, model: str) -> tuple[str, ...]:
+    """No command edits the configuration of a checkout, so the person gets the lines."""
+    if (settings.chat_provider.strip().casefold(), settings.chat_model) == (OLLAMA, model):
+        return ()
+    return f"{PROVIDER}={OLLAMA}", f"{MODEL}={model}"
+
+
+def set_work_model(dialogue: Dialogue, home: Path, model: str) -> bool:
     """Whether a setting was changed, which counts after a restart."""
     wanted = {PROVIDER: OLLAMA, MODEL: model}
-    home = installed_home()
-    if home is None:
-        if (settings.chat_provider.strip().casefold(), settings.chat_model) != (OLLAMA, model):
-            dialogue.say("work.checkout")
-            for name, value in wanted.items():
-                typer.echo(f"  {name}={value}")
-        return False
     stored = read_config(config_file(home))
     if {name: stored.get(name, "") for name in wanted} == wanted:
         dialogue.say("work.same", model=model)
         _say_override(dialogue, stored, wanted)
         return False
-    if (before := stored.get(MODEL, "")) and before != model and not dialogue.agree("work.replace", before=before, model=model):
+    before = [stored.get(name, "").strip() for name in wanted]
+    other = before[0].casefold() not in {"", OLLAMA} or before[1] not in {"", model}
+    if other and not dialogue.agree("work.replace", before=" / ".join(filter(None, before)), model=f"{OLLAMA} / {model}"):
         dialogue.say("refused")
         return False
     update_config(home, wanted)
@@ -65,12 +66,12 @@ def _say_override(dialogue: Dialogue, stored: dict[str, str], wanted: dict[str, 
         dialogue.say("work.override", names=dialogue.names(names))
 
 
-def say_uses(dialogue: Dialogue, settings: Settings, model: str, project_id: str) -> None:
-    """What this model may do now, asked from the same check that every call goes through."""
+def say_uses(dialogue: Dialogue, settings: Settings, model: str, project_id: str, *, later: bool) -> None:
+    """What this model may do, asked from the same check that every call goes through. ``later``: the server does not see it yet."""
     for intent in (ExecutionIntent.TEXT_CHAT, ExecutionIntent.STRUCTURED_OUTPUT):
         use = dialogue.text(f"use.{intent.value}")
         try:
             resolve_bound_execution(with_model(settings, model), intent, project_id=project_id)
-            dialogue.say("use.yes", use=use)
+            dialogue.say("use.later" if later else "use.yes", use=use)
         except ExecutionBindingRefused as exc:
             dialogue.say("use.weak" if exc.refusal.code == MEASURED_INELIGIBLE else "use.no", use=use, code=exc.refusal.code)

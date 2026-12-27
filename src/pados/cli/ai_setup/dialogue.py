@@ -1,18 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Numbered questions at the terminal. A choice is one typed line; an agreement goes through ``person.confirmed``."""
+"""Numbered questions at the terminal. A choice is one typed line; an agreement goes through ``person.confirmed``.
+
+Names of models, projects and services come from strangers. This module is the only one of the setup that writes to the
+screen, and every value and option passes ``printable`` here, so a name cannot move the cursor or begin a line of its own."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import typer
 
 from pados.cli.ai_setup.texts import TEXTS
+from pados.extensions.terminal import printable
 from pados.identity.person import NotConfirmed, answered, confirmed
 
 Language = Literal["zh-TW", "en"]
 YES = "yes"
+ALSO_YES: Mapping[Language, tuple[str, ...]] = {"zh-TW": ("同意",), "en": ()}
 PAGE = 15
 MAX_WRONG = 5  # an input that ended gives empty lines or nonsense for ever
 
@@ -26,10 +31,20 @@ class Dialogue:
     language: Language = "zh-TW"
 
     def text(self, key: str, **values: object) -> str:
-        return TEXTS[key][0 if self.language == "zh-TW" else 1].format(**values)
+        return TEXTS[key][0 if self.language == "zh-TW" else 1].format(
+            **{name: printable(str(value)) for name, value in values.items()})
 
     def say(self, key: str, **values: object) -> None:
         typer.echo(self.text(key, **values))
+
+    def lines(self, key: str, items: Sequence[str]) -> None:
+        self.say(key)
+        for item in items:
+            typer.echo(f"  {printable(item)}")
+
+    def own(self, text: str) -> None:
+        """A text of PADOS itself that stands elsewhere."""
+        typer.echo(text)
 
     def names(self, values: Sequence[str]) -> str:
         return ("、" if self.language == "zh-TW" else ", ").join(values)
@@ -41,10 +56,10 @@ class Dialogue:
         return typed
 
     def agree(self, key: str, **values: object) -> bool:
-        """Only the typed word agrees; Enter and everything else is No."""
+        """Only the whole typed word agrees; Enter and everything else is No."""
         self.say(key, **values)
         try:
-            confirmed(self.text("agree"), YES)
+            confirmed(self.text("agree"), YES, *ALSO_YES[self.language])
             return True
         except NotConfirmed as exc:
             if exc.code != "CONFIRMATION_MISMATCH":
@@ -54,7 +69,7 @@ class Dialogue:
     def _show(self, title: str, options: Sequence[str]) -> None:
         typer.echo("\n" + self.text(title))
         for number, option in enumerate(options, start=1):
-            typer.echo(f"  {number}. {option}")
+            typer.echo(f"  {number}. {printable(option)}")
 
     def choose(self, title: str, options: Sequence[str]) -> int:
         """The index of the chosen option."""
@@ -95,6 +110,11 @@ class Dialogue:
                 self.say("choose.wrong")
                 wrong += 1
         raise LeftSetup
+
+
+def plain_name(name: str) -> bool:
+    """Whether a model's name is one word of visible characters. No other name is offered: it could look like something else."""
+    return bool(name) and printable(name) == name and not any(ch.isspace() for ch in name)
 
 
 def numbers_in(typed: str, count: int) -> tuple[int, ...]:

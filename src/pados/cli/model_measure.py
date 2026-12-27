@@ -8,10 +8,10 @@ from typing import Annotated
 
 import typer
 
-from pados.cli.model import _ERRORS, ModelCommandError, _project_ids, _refuse, _show, grant, model_app
+from pados.cli.model import _ERRORS, ModelCommandError, _project_ids, _refuse, _show, grant, model_app, registration
 from pados.compute_node.gateway_contract import ContractError, GatewayContract, load_gateway_contract
 from pados.compute_node.line_stream import CancelToken
-from pados.compute_node.registry import NodeRegistration
+from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.config import Settings, get_settings
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import ProviderKeyResolver
@@ -136,10 +136,14 @@ def gateway_ceiling(item: ProviderSettings, contract: GatewayContract) -> DataCl
     return ceiling
 
 
-def grant_gateway(settings: Settings, ref: str, projects: tuple[str, ...], ceiling: DataClassification) -> NodeRegistration:
+def gateway_grant(settings: Settings, ref: str, projects: tuple[str, ...], ceiling: DataClassification) -> NodeRegistration:
     """The adapter runs inside PADOS, so its address is recorded; the gateway's own address is in the contract."""
-    return grant(settings, ref, projects, endpoint=f"http://127.0.0.1:{settings.api_port}", node_name="gateway-model",
-                 ceiling=ceiling)
+    return registration(ref, projects, endpoint=f"http://127.0.0.1:{settings.api_port}", node_name="gateway-model", ceiling=ceiling)
+
+
+def grant_gateway(settings: Settings, ref: str, projects: tuple[str, ...], ceiling: DataClassification,
+                  check: Callable[[NodeRegistry], None] = lambda _registry: None) -> NodeRegistration:
+    return grant(settings, gateway_grant(settings, ref, projects, ceiling), check)
 
 
 @model_app.command("authorize-gateway")

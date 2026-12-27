@@ -13,11 +13,12 @@ from pados.cli.ai_setup.cloud import set_up_cloud
 from pados.cli.ai_setup.dialogue import Dialogue, Language, LeftSetup
 from pados.cli.ai_setup.local import set_up_local
 from pados.cli.ai_setup.texts import TEXTS
-from pados.cli.model import _catalog_path
+from pados.cli.model import _catalog_path, _missing_settings
 from pados.cli.model_measure import MEMORY_REFUSED
 from pados.compute_node.device_registry import registry_path
 from pados.config import Settings, get_settings
 from pados.identity.person import NotConfirmed, at_terminal
+from pados.install.home import installed_home
 from pados.providers.setup import SetupError
 from pados.runtime_plane.reservations import ReservationRefused
 
@@ -37,7 +38,7 @@ def ai_setup(lang: Annotated[Language, typer.Option("--lang", help="zh-TW or en.
     """Choose a model and your projects by number. PADOS measures, registers and, after your yes, allows it.
 
     Needs you at a terminal window. You can leave at any step and run it again."""
-    raise typer.Exit(run(Dialogue(lang), _with_documents(get_settings())))
+    raise typer.Exit(run(Dialogue(lang), get_settings()))
 
 
 def _with_documents(settings: Settings) -> Settings:
@@ -52,7 +53,10 @@ def run(dialogue: Dialogue, settings: Settings) -> int:
             raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
         dialogue.say("start")
         way = _WAYS[dialogue.choose("start.title", [dialogue.text(key) for key, _ in _WAYS])][1]
-        return _restart(dialogue) if way(dialogue, settings) else 0
+        # The server of an installation learns only at its start that the document of the permissions exists.
+        first = installed_home() is not None and not settings.compute_nodes_config.strip()
+        missing = tuple(_missing_settings(settings))
+        return _restart(dialogue) if way(dialogue, _with_documents(settings), missing) or first else 0
     except (LeftSetup, KeyboardInterrupt):
         dialogue.say("left")
         return 0
@@ -69,7 +73,7 @@ def _explain(dialogue: Dialogue, exc: Exception) -> None:
     """Every refusal has a closed code. The text of an exception is never shown: it could name a file or an address."""
     code = str(getattr(exc, "code", type(exc).__name__))
     if code in MEMORY_REFUSED:
-        typer.echo(MEMORY_REFUSED[code][1 if dialogue.language == "zh-TW" else 0])
+        dialogue.own(MEMORY_REFUSED[code][1 if dialogue.language == "zh-TW" else 0])
     elif f"error.{code}" in TEXTS:
         dialogue.say(f"error.{code}")
     else:

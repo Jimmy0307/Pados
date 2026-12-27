@@ -61,12 +61,12 @@ def answered(prompt: str) -> str:
         raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED") from None
 
 
-def confirmed(prompt: str, expected: str) -> str:
-    """The OS account of the person who typed ``expected`` at this terminal."""
+def confirmed(prompt: str, expected: str, *same: str) -> str:
+    """The OS account of the person who typed ``expected`` at this terminal, or a word that the caller names as the same."""
     if not _at_terminal():
         raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
     try:
-        if _typed(prompt).strip() != expected:
+        if _typed(prompt).strip() not in (expected, *same):
             raise NotConfirmed("CONFIRMATION_MISMATCH")
         return _account()
     except OSError:

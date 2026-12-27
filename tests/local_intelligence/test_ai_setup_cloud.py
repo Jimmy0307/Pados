@@ -10,7 +10,7 @@ import httpx
 import pytest
 from test_ai_setup import HOUSE, PROJECTS, Type, granted, keys, run  # noqa: F401
 
-from pados.cli.ai_setup import cloud, projects
+from pados.cli.ai_setup import grants, projects
 from pados.cli import provider_key
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.gateway import GatewayBackend
@@ -75,16 +75,16 @@ def test_a_free_model_is_allowed_for_public_projects_after_one_yes(settings: Set
 
 def test_an_internal_project_needs_the_level_that_the_person_chooses(settings: Settings, keys: Type,  # noqa: F811
                                                                      capsys: pytest.CaptureFixture[str]) -> None:
-    keys("2", "1", "1", "1", "1", "")  # PUBLIC: said before the question
-    run(settings)
-    assert "家裡 的資料等級高於這次允許的「公開」" in capsys.readouterr().out
+    left = keys("2", "1", "1", "1", "1")  # PUBLIC: nothing can be allowed, so nothing is asked
+    assert run(settings) == 0 and left == []
+    assert "這次不包含 家裡：資料等級高於「公開」" in capsys.readouterr().out
     keys("2", "1", "1", "1", "2", "yes")
     run(settings)
     assert usable(settings, HOUSE, DataClassification.INTERNAL) == ["acme/tiny:free"]
 
 
 @pytest.mark.parametrize("answers", [("2", ""), ("2", "1", "0"), ("2", "1", "1", ""), ("2", "1", "1", "1", "0"),
-                                     ("2", "1", "1", "1", "1", ""), ("2", "1", "1", "1", "1", "y")])
+                                     ("2", "1", "1", "1", "2", ""), ("2", "1", "1", "1", "2", "y")])
 def test_leaving_at_any_step_writes_nothing(settings: Settings, keys: Type, answers: tuple[str, ...]) -> None:  # noqa: F811
     left = keys(*answers)
     assert run(settings) == 0 and left == []
@@ -93,7 +93,7 @@ def test_leaving_at_any_step_writes_nothing(settings: Settings, keys: Type, answ
 
 def test_a_second_run_uses_the_same_connection_and_adds_only_what_is_new(settings: Settings, keys: Type,  # noqa: F811
                                                                          capsys: pytest.CaptureFixture[str]) -> None:
-    keys("2", "1", "1", "2", "1", "yes")
+    keys("2", "1", "1", "2", "2", "yes")
     run(settings)
     capsys.readouterr()
     keys("2", "1", "1", "2")
@@ -109,11 +109,11 @@ def test_a_second_run_uses_the_same_connection_and_adds_only_what_is_new(setting
 
 def test_a_stop_between_the_writes_leaves_the_connection_off(settings: Settings, keys: Type,  # noqa: F811
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
-    def full(*_: object) -> None:
+    def full(*_: object, **__: object) -> None:
         raise OSError("the disk is full")
 
     with monkeypatch.context() as patch:
-        patch.setattr(cloud, "grant_gateway", full)
+        patch.setattr(grants, "grant_gateway", full)
         keys("2", "1", "1", "2", "1", "yes")
         assert run(settings) == 1
     (entry,) = ProvidersSetupStore(settings.providers_setup_path).load().providers
@@ -149,14 +149,14 @@ def test_a_refused_key_and_a_wrong_address_are_explained_and_write_nothing(setti
     said = capsys.readouterr().out
     assert "這不是金鑰的名稱" in said and pasted not in said and seen == []
     monkeypatch.setenv("ACME_API_KEY", "synthetic-key-two")
-    keys("2", "2", "https://api.example.com/v1", "ACME_API_KEY")
+    keys("2", "2", "https://api.example.com/v1", "ACME_API_KEY", "yes")
     assert run(settings) == 1 and "服務不接受這把金鑰" in capsys.readouterr().out
     assert not Path(settings.providers_setup_path).exists()
 
 
 def test_another_service_gets_its_name_from_its_address(settings: Settings, keys: Type, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     monkeypatch.setenv("ACME_API_KEY", SYNTHETIC)
-    keys("2", "2", "https://api.example.com/v1", "ACME_API_KEY", "large", "1", "2", "1", "yes")
+    keys("2", "2", "https://api.example.com/v1", "ACME_API_KEY", "yes", "large", "1", "2", "1", "yes")
     assert run(settings) == 0
     (entry,) = ProvidersSetupStore(settings.providers_setup_path).load().providers
     assert (entry.provider_id, entry.enabled) == ("example.com", True)
@@ -165,7 +165,7 @@ def test_another_service_gets_its_name_from_its_address(settings: Settings, keys
 
 def test_what_was_changed_meanwhile_is_not_overwritten(settings: Settings, keys: Type, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
                                                        capsys: pytest.CaptureFixture[str]) -> None:
-    keys("2", "1", "1", "2", "1", "yes")
+    keys("2", "1", "1", "2", "2", "yes")
     run(settings)
     store = ProvidersSetupStore(settings.providers_setup_path)
     (entry,) = store.load().providers

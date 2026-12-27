@@ -2,22 +2,23 @@
 """A cloud model behind an OpenAI-compatible address, off until the person allows it for named projects.
 
 Nothing is written before the last question, except a key that the person asked to save. Then the disabled connection is
-made, the model is allowed, and the connection is turned on last: whatever stops in between leaves it off.
+made without a project, and the permission and the connection are written together (``grants``).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 import httpx
 
-from pados.cli.ai_setup.dialogue import Dialogue, LeftSetup
-from pados.cli.ai_setup.projects import Project, choose_projects, say_too_high
-from pados.cli.model import _authorized_projects
-from pados.cli.model_measure import gateway_ceiling, grant_gateway, read_contract
+from pados.cli.ai_setup.dialogue import Dialogue, LeftSetup, plain_name
+from pados.cli.ai_setup.grants import Plan, carry_out, planned, reach
+from pados.cli.ai_setup.projects import Project, choose_projects, project_names, within
+from pados.cli.model_measure import gateway_ceiling, read_contract
 from pados.cli.provider_key import save_new_key
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.gateway import GatewayBackend
-from pados.compute_node.gateway_contract import GatewayContract
+from pados.compute_node.gateway_contract import GatewayContract, gateway_base_url
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import key_present
@@ -27,25 +28,24 @@ from pados.providers.setup import (
     ENV_NAME,
     GATEWAY_KIND,
     ProviderSettings,
-    ProvidersSetup,
     ProvidersSetupStore,
     SetupError,
-    upsert,
 )
-from pados.runtime_plane.plan import gateway_model_ref
 
 OPENROUTER = PublicApi("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", context_tokens=32_000,
                        max_output_tokens=2048)
+_HOST = re.compile(r"[a-z0-9][a-z0-9.-]*")
+NODES = "PADOS_COMPUTE_NODES_CONFIG="
 _ENV = "secretref://env/"
 _LEVELS = (DataClassification.PUBLIC, DataClassification.INTERNAL)
 
 
 @dataclass(frozen=True)
 class Service:
-    """A connection that exists (``entry``), or the answers for one that will be made (``api``)."""
+    """A connection that exists, or the answers (``api``) for one that will be made and its entry as it will be."""
 
     contract: GatewayContract
-    entry: ProviderSettings | None = None
+    entry: ProviderSettings
     api: PublicApi | None = None
 
     @property
@@ -54,28 +54,50 @@ class Service:
         return ref.removeprefix(_ENV) if ref else None
 
 
-def set_up_cloud(dialogue: Dialogue, settings: Settings) -> bool:
+def set_up_cloud(dialogue: Dialogue, settings: Settings, missing: tuple[str, ...]) -> bool:
     dialogue.say("cloud.about")
     store = ProvidersSetupStore(settings.providers_setup_path)
     service = _choose_service(dialogue, store)
     _need_key(dialogue, service)
     model = _choose_model(dialogue, settings, service)
-    before = _allowed(settings, service, model)
-    projects = choose_projects(dialogue, settings, before)
-    if "*" in before or {item.project_id for item in projects} <= set(before):
-        dialogue.say("granted.already", model=model)
-        return False
+    chosen = choose_projects(dialogue, settings, _allowed(settings, service, model))
     service, ceiling = _with_level(dialogue, store, service)
-    say_too_high(dialogue, projects, ceiling)
-    names = dialogue.names([item.name for item in projects])
-    if not dialogue.agree("cloud.summary", model=model, address=service.contract.base_url, projects=names,
-                          level=dialogue.text(f"level.{ceiling.value}")):
+    projects = within(dialogue, chosen, ceiling)
+    plan = planned(settings, service.entry, service.contract, model, tuple(item.project_id for item in projects))
+    if not plan.gains:
+        dialogue.say("granted.already", model=model)
+    else:
+        _ask(dialogue, settings, service, plan, model, projects, ceiling)
+        if service.api is not None:
+            create(store, service.api, expected_revision=store.load().revision)
+        carry_out(settings, store, plan, model)
+        dialogue.say("granted", model=model, projects=dialogue.names([item.name for item in projects]))
+    lines = tuple(line for line in missing if line.startswith(NODES))
+    if lines:
+        dialogue.lines("checkout.missing", lines)
+    else:
+        dialogue.say("done.cloud")
+    return False  # every call reads these files again
+
+
+def _ask(dialogue: Dialogue, settings: Settings, service: Service, plan: Plan, model: str, projects: tuple[Project, ...],
+         ceiling: DataClassification) -> None:
+    """Everything that the answer changes, also what the person did not choose."""
+    dialogue.say("cloud.summary", model=model, address=service.contract.base_url, level=dialogue.text(f"level.{ceiling.value}"),
+                 projects=dialogue.names([item.name for item in projects]))
+    if service.api is None and not plan.now.enabled:
+        dialogue.say("cloud.turned_on")
+    if extras := plan.extras(model):
+        names = project_names(dialogue, settings, {project for _, project in extras})
+        dialogue.lines("cloud.extra", [dialogue.text("cloud.extra.item", model=other, project=names[project],
+                                                     level=dialogue.text(f"level.{level.value}"))
+                                       for (other, project), level in sorted(extras.items(), key=lambda item: item[0])])
+    if plan.outside:
+        outside = project_names(dialogue, settings, plan.outside)
+        dialogue.say("cloud.outside", projects=dialogue.names(sorted(outside.values())))
+    if not dialogue.agree("cloud.ask"):
         dialogue.say("refused")
         raise LeftSetup
-    _allow(settings, store, service, model, projects)
-    dialogue.say("granted", model=model, projects=names)
-    dialogue.say("done.cloud")
-    return False  # every call reads these files again
 
 
 def _choose_service(dialogue: Dialogue, store: ProvidersSetupStore) -> Service:
@@ -85,15 +107,18 @@ def _choose_service(dialogue: Dialogue, store: ProvidersSetupStore) -> Service:
     fresh = [("cloud.openrouter", OPENROUTER)] if OPENROUTER.provider_id not in taken else []
     at = dialogue.choose("cloud.title", [*options, *(dialogue.text(key) for key, _ in fresh), dialogue.text("cloud.other")])
     if at < len(entries):
-        return Service(read_contract(entries[at]), entry=entries[at])
+        return Service(read_contract(entries[at]), entries[at])
     api = fresh[0][1] if at - len(entries) < len(fresh) else _other_api(dialogue, taken)
-    return Service(preview(store, api)[0], api=api)
+    return Service(*preview(store, api), api)
 
 
 def _other_api(dialogue: Dialogue, taken: set[str]) -> PublicApi:
     url = dialogue.line("cloud.url")
-    host = httpx.URL(url).host if url.startswith("https://") else ""
-    if not host:
+    try:
+        host = httpx.URL(url).raw_host.decode("ascii") if url.startswith("https://") else ""
+    except httpx.InvalidURL:
+        host = ""
+    if not _HOST.fullmatch(host):
         raise SetupError("PROVIDER_CLOUD_URL_MUST_BE_PUBLIC_HTTPS")
     name = dialogue.line("cloud.env")
     if not ENV_NAME.fullmatch(name):  # perhaps the key itself: it is not repeated
@@ -109,19 +134,30 @@ def _need_key(dialogue: Dialogue, service: Service) -> None:
         return
     if key_present(name, address):
         dialogue.say("key.found", name=name)
-        return
-    if not dialogue.agree("key.ask", name=name, address=address):
+    elif dialogue.agree("key.ask", name=name, address=address):
+        save_new_key(name, address, (dialogue.text("key.first"), dialogue.text("key.again")))
+        dialogue.say("key.saved", name=name)
+    else:
         dialogue.say("key.without")
         raise LeftSetup
-    save_new_key(name, address, (dialogue.text("key.first"), dialogue.text("key.again")))
-    dialogue.say("key.saved", name=name)
+    if not _is_built_in(service) and not dialogue.agree("key.send", name=name, address=address):
+        dialogue.say("refused")
+        raise LeftSetup
+
+
+def _is_built_in(service: Service) -> bool:
+    """The address and the name of its key come from PADOS, not from something that a person typed or somebody told them."""
+    return (service.contract.base_url, service.key_name) == (gateway_base_url(OPENROUTER.base_url), OPENROUTER.auth_env)
 
 
 def _choose_model(dialogue: Dialogue, settings: Settings, service: Service) -> str:
-    dialogue.say("cloud.looking", address=service.contract.base_url)
-    backend = ProviderDiagnostics(settings).narrowed_gateway(service.entry, service.contract) if service.entry is not None \
+    dialogue.say("cloud.looking" if service.key_name else "cloud.looking.open", address=service.contract.base_url)
+    backend = ProviderDiagnostics(settings).narrowed_gateway(service.entry, service.contract) if service.api is None \
         else GatewayBackend(service.contract.provider_id, contract=service.contract)
-    found = sorted({str(item["model"]) for item in backend.discover_detailed()}, key=lambda name: (not is_free(name), name))
+    listed = {str(item["model"]) for item in backend.discover_detailed()}
+    found = sorted(filter(plain_name, listed), key=lambda name: (not is_free(name), name))
+    if len(found) < len(listed):
+        dialogue.say("cloud.hidden", count=len(listed) - len(found))
     if not found:
         dialogue.say("cloud.empty")
         raise LeftSetup
@@ -134,40 +170,14 @@ def is_free(model: str) -> bool:
 
 
 def _allowed(settings: Settings, service: Service, model: str) -> tuple[str, ...]:
-    if service.entry is None or not service.entry.enabled:
-        return ()
-    ref = gateway_model_ref(service.entry.provider_id, model, service.contract)
-    granted = _authorized_projects(load_registry(registry_path(settings)), ref)
-    return tuple(item for item in granted if service.entry.admits_project(item))
+    usable = reach(service.entry, service.contract, load_registry(registry_path(settings)))
+    return tuple(project for name, project in usable if name == model)
 
 
 def _with_level(dialogue: Dialogue, store: ProvidersSetupStore, service: Service) -> tuple[Service, DataClassification]:
     """A new connection gets its level here; one that exists keeps its own."""
-    if service.entry is not None:
+    if service.api is None:
         return service, gateway_ceiling(service.entry, service.contract)
-    assert service.api is not None
     level = _LEVELS[dialogue.choose("cloud.level", [dialogue.text(f"cloud.level.{item.value}") for item in _LEVELS])]
     api = replace(service.api, max_classification=level)
-    return Service(preview(store, api)[0], api=api), level
-
-
-def _allow(settings: Settings, store: ProvidersSetupStore, service: Service, model: str, projects: tuple[Project, ...]) -> None:
-    ids = tuple(item.project_id for item in projects)
-    entry, setup = service.entry, store.load()
-    if entry is None:
-        assert service.api is not None
-        setup = create(store, replace(service.api, project_ids=ids), expected_revision=setup.revision)
-        entry = setup.get(service.api.provider_id)
-        assert entry is not None
-    contract = read_contract(entry)
-    if contract != service.contract or setup.get(entry.provider_id) != entry:  # not what the person was shown
-        raise SetupError("PROVIDERS_SETUP_REVISION_CONFLICT", 409)
-    grant_gateway(settings, gateway_model_ref(entry.provider_id, model, contract), ids, gateway_ceiling(entry, contract))
-    _turn_on(store, setup, entry, ids)
-
-
-def _turn_on(store: ProvidersSetupStore, setup: ProvidersSetup, entry: ProviderSettings, ids: tuple[str, ...]) -> None:
-    scope = entry.project_ids if "*" in entry.project_ids else tuple(dict.fromkeys((*entry.project_ids, *ids)))
-    ready = entry.model_copy(update={"enabled": True, "project_ids": scope})
-    if ready != entry:
-        store.update(setup.revision, lambda current: upsert(current, ready))
+    return Service(*preview(store, api), api), level
