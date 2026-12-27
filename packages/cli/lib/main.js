@@ -57,6 +57,9 @@ Commands of PADOS itself (each explains itself with --help):
   language-server  allow Pyright, basedpyright or TypeScript 7 of this computer for work requests: allow, list, remove
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
   skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
+  goal       the goals of a project: list, show, write a draft      schedule   list, show, pause and resume what runs at set times
+  research   the research campaigns of a project: list, show        abilities  what this PADOS can do now, and what is missing
+  connectivity  how PADOS notices that the network is away: configure, show
   project | memory | context | loop | worker | factory | machine     projects, records and unattended work
 
 Global options: --json  --debug  --help   Environment: PADOS_HOME, PADOS_DEBUG=1`;

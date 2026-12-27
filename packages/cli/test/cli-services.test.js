@@ -73,6 +73,10 @@ test('commands of Core run in the installed runtime, keep their arguments and ex
     const named = [...fs.readFileSync(path.join(guides, name), 'utf8').matchAll(/(?:^|`)pados ([a-z][a-z-]*)/gm)].map((item) => item[1]);
     assert.deepEqual(named.filter((item) => !own.includes(item) && !CORE_GROUPS.includes(item)), [], name);
   }
+  // The operating guide is for a checkout too, where `serve` starts PADOS; an installation has `up`.
+  const guide = fs.readFileSync(path.join(guides, '..', 'product', 'OPERATING_GUIDE_zh-TW.md'), 'utf8');
+  const told = [...guide.matchAll(/\bpados ([a-z][a-z-]*)/g)].map((item) => item[1]).filter((item) => item !== 'serve');
+  assert.deepEqual([...new Set(told)].filter((item) => !own.includes(item) && !CORE_GROUPS.includes(item)), [], 'operating guide');
   const { stdout } = runCli(['--help']);
   for (const group of CORE_GROUPS) assert.match(stdout, new RegExp(`\\b${group}\\b`), group);
   const home = path.join(tempDir(), 'home');
