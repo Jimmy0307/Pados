@@ -152,6 +152,7 @@ class TesseractConfig:
                              max_open_files=64)
 
 
+_OUTPUT = "tsv"  # the name of a settings file of Tesseract, in one of the two folders below its language data
 LANGUAGE_NOT_INSTALLED = "OCR_LANGUAGE_NOT_INSTALLED"
 
 
@@ -186,7 +187,7 @@ def tesseract_argv(config: TesseractConfig, languages: Sequence[str]) -> list[st
 
 def _argv(program: str, data: str | None, languages: Sequence[str]) -> list[str]:
     return [program, "stdin", "stdout", "-l", "+".join(languages), "--psm", "3",
-            *(("--tessdata-dir", data) if data is not None else ()), "tsv"]
+            *(("--tessdata-dir", data) if data is not None else ()), _OUTPUT]
 
 
 def tesseract_environment() -> dict[str, str]:
@@ -226,7 +227,7 @@ def _language_data(config: TesseractConfig) -> Path | None:
 
 def _contained_tesseract(config: TesseractConfig, languages: Sequence[str]) -> list[str]:
     program, words = readable_engine(config.executable, config.tessdata_dir or config.executable.parent / "tessdata",
-                                     [f"{code}.traineddata" for code in languages], ("configs", "tessconfigs"))
+                                     [*(f"{code}.traineddata" for code in languages), f"configs/{_OUTPUT}", f"tessconfigs/{_OUTPUT}"])
     return _argv(str(program), f"../{words.name}", languages)
 
 

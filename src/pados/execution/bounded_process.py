@@ -205,15 +205,15 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
     return run
 
 
-def readable_engine(executable: Path, folder: Path, names: Sequence[str], folders: Sequence[str]) -> tuple[Path, Path]:
-    """Windows: the copies of an engine and of the named files and folders of its data that a ``confined`` child can read.
+def readable_engine(executable: Path, folder: Path, names: Sequence[str]) -> tuple[Path, Path]:
+    """Windows: the copies of an engine and of the named files of its data that a ``confined`` child can read.
     They lie side by side."""
     from pados.execution import contained_program
 
     if rlimit_exec.executable_refusal(str(executable)) is not None:
         raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
     try:
-        return contained_program.engine(executable), contained_program.data(folder, names, folders)
+        return contained_program.engine(executable), contained_program.data(folder, names)
     except windows_job.ContainmentError:
         raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE) from None
 
