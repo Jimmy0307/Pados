@@ -28,10 +28,10 @@ if sys.platform == "win32":
     _advapi32.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
                                                 ctypes.c_void_p]
 
-    def _adjust(token: wintypes.HANDLE, wanted: _Privileges) -> _Privileges:
+    def _adjust(own: wintypes.HANDLE, wanted: _Privileges) -> _Privileges:
         """Returns the ones that this call changed, as they were before."""
         before, size = _Privileges(), wintypes.DWORD()
-        if not _advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(wanted), ctypes.sizeof(before), ctypes.byref(before),
+        if not _advapi32.AdjustTokenPrivileges(own, False, ctypes.byref(wanted), ctypes.sizeof(before), ctypes.byref(before),
                                                ctypes.byref(size)):
             raise ctypes.WinError(ctypes.get_last_error())
         return before
@@ -39,22 +39,22 @@ if sys.platform == "win32":
     @contextlib.contextmanager
     def rights_count() -> Iterator[int]:
         """Gives how many privileges were switched off. An account that has none of them needs nothing."""
-        token = wintypes.HANDLE()
-        if not _advapi32.OpenProcessToken(_kernel32.GetCurrentProcess(), _TOKEN_ADJUST_PRIVILEGES | _TOKEN_QUERY, ctypes.byref(token)):
+        own = wintypes.HANDLE()
+        if not _advapi32.OpenProcessToken(_kernel32.GetCurrentProcess(), _TOKEN_ADJUST_PRIVILEGES | _TOKEN_QUERY, ctypes.byref(own)):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             off = _Privileges(count=len(_NAMES))
             for place, name in enumerate(_NAMES):
                 if not _advapi32.LookupPrivilegeValueW(None, name, ctypes.byref(off.entries[place])):
                     raise ctypes.WinError(ctypes.get_last_error())
-            before = _adjust(token, off)
+            before = _adjust(own, off)
             try:
                 yield int(before.count)
             finally:
                 if before.count:
-                    _adjust(token, before)
+                    _adjust(own, before)
         finally:
-            _kernel32.CloseHandle(token)
+            _kernel32.CloseHandle(own)
 else:
     @contextlib.contextmanager
     def rights_count() -> Iterator[int]:
