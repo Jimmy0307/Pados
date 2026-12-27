@@ -11,6 +11,7 @@ const update = require('./commands/update');
 const misc = require('./commands/misc');
 const backup = require('./commands/backup');
 const storage = require('./commands/storage');
+const ai = require('./commands/ai');
 const { CORE_GROUPS, core } = require('./commands/core');
 
 const HELP = `PADOS command line (npm bootstrap; PADOS Core is the authority)
@@ -46,6 +47,7 @@ Usage: pados <command> [options]
              move-backup NAME  show the move of a backup to PADOS_COLD_STORAGE_ROOT; moves only with --confirm HASH
 
 Commands of PADOS itself (each explains itself with --help):
+  ai         setup: turn on AI step by step with numbered choices, a model of this computer or a cloud model
   device     pair this computer's browser, list and revoke paired devices
   key        security keys (Windows Hello, passkey, USB key) that accept results: confirm, list, revoke
   remote     open PADOS from another device of yours: init, serve, status
@@ -84,6 +86,7 @@ const COMMANDS = {
   version: { spec: { booleans: [], values: [] }, run: misc.version },
   uninstall: { spec: misc.UNINSTALL_SPEC, run: misc.uninstall },
   ...Object.fromEntries(CORE_GROUPS.map((name) => [name, { spec: { booleans: [], values: [] }, run: core(name), loose: true }])),
+  ai: { spec: { booleans: [], values: [] }, run: ai.run, loose: true },
 };
 
 // Development-only overrides (review R-8): honoured, but never silently.

@@ -23,6 +23,7 @@ from pados.config import (
     get_settings,
     lane_revisions_accepted,
 )
+from pados.cli.ai_setup.cli import ai_app
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
 from pados.acceptance_keys.cli import key_app
@@ -88,6 +89,7 @@ app.add_typer(remote_app, name="remote")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(language_server_app, name="language-server")
+app.add_typer(ai_app, name="ai")
 app.add_typer(model_app, name="model")
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")

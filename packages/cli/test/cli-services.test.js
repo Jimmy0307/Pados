@@ -98,6 +98,23 @@ test('commands of Core run in the installed runtime, keep their arguments and ex
   assert.equal(seen.cwd, process.cwd());
 });
 
+test('after the guided AI setup PADOS restarts only when Core says that the person agreed', async () => {
+  const { RESTART, restart } = require('../lib/commands/ai');
+  const setup = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'pados', 'cli', 'ai_setup', 'cli.py'), 'utf8');
+  assert.equal(RESTART, Number(/^RESTART = (\d+)/m.exec(setup)[1]));
+  assert.match(setup, /CAN_RESTART = "PADOS_CLI_CAN_RESTART"/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'commands', 'ai.js'), 'utf8'), /PADOS_CLI_CAN_RESTART: '1'/);
+  const done = [];
+  const steps = { down: async () => { done.push('down'); return 0; }, up: async () => { done.push('up'); return 0; } };
+  assert.equal(await restart({}, steps), 0);
+  assert.deepEqual(done, ['down', 'up']);
+  await assert.rejects(restart({}, { ...steps, down: async () => { throw new PadosError('PADOS_BUSY'); } }), /./);
+  assert.deepEqual(done, ['down', 'up'], 'a refused stop starts nothing');
+  const early = runCli(['ai', 'setup'], { PADOS_HOME: path.join(tempDir(), 'home') });
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /has not been initialized/);
+});
+
 test('an installed runtime never works in its program directory', () => {
   const { workingDirectory } = require('../lib/runtime');
   const home = path.join(tempDir(), 'home');
