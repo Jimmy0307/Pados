@@ -8,6 +8,8 @@ No test here sleeps: worker progress is controlled with held executors, events, 
 Request ids are UUIDs: Python 3.12 on Windows has a 15.625 ms ``time.monotonic`` resolution, so clock-derived
 ids collide and turn distinct requests into idempotent replays of one job.
 """
+import hashlib
+import os
 import threading
 import time
 import uuid
@@ -21,7 +23,8 @@ import uvicorn
 from fastapi.testclient import TestClient
 from node_support import ENDPOINT, auth, make_node, node_config, resolver
 
-from pados.compute_node.backends import STOPPABLE_CALL, BackendError, DeterministicBackend
+from pados.compute_node.artifacts import ArtifactStore
+from pados.compute_node.backends import STOPPABLE_CALL, BackendError, BackendOutput, DeterministicBackend
 from pados.compute_node.jobs import ExecuteRequest, NodeRejection
 from pados.compute_node.service import NodeRuntime, create_node_app
 
@@ -370,9 +373,97 @@ def test_a_cancellation_that_arrives_before_the_request_is_admitted_counts(gated
     assert _execute(gated).status_code == 202  # another request is not touched
 
 
-def test_what_is_remembered_of_cancellations_is_bounded(gated, monkeypatch):
-    monkeypatch.setattr("pados.compute_node.jobs.MAX_JOBS_IN_MEMORY", 3)
-    for index in range(5):
-        with pytest.raises(NodeRejection, match="JOB_NOT_FOUND"):
-            gated.jobs.cancel_request(f"r-{index}")
-    assert list(gated.jobs._cancelled_early) == ["r-2", "r-3", "r-4"]
+def _cancel_early(jobs, request_id, answer="JOB_NOT_FOUND"):
+    with pytest.raises(NodeRejection, match=answer):
+        jobs.cancel_request(request_id)
+
+
+def test_what_is_remembered_of_cancellations_is_bounded_and_none_is_forgotten(gated, monkeypatch):
+    monkeypatch.setattr("pados.compute_node.jobs.MAX_CANCELLED", 3)
+    for index in range(3):
+        _cancel_early(gated.jobs, f"r-{index}")
+    _cancel_early(gated.jobs, "r-3", "TOO_MANY_CANCELLED")  # not confirmed, so the home computer does not take it for ended
+    _cancel_early(gated.jobs, "r-0")
+    assert _execute(gated, request_id="r-0").status_code == 409
+    monkeypatch.setattr("pados.compute_node.jobs.CANCELLED_SECONDS", 0.0)
+    _cancel_early(gated.jobs, "r-4")  # the others are so old that they can not come any more
+    assert list(gated.jobs._cancelled_early) == ["r-4"]
+
+
+def test_a_cancellation_is_remembered_after_more_than_500_others(gated):
+    _cancel_early(gated.jobs, "first")
+    gated.jobs._journal = None  # the disk is not what is measured here
+    for index in range(501):
+        _cancel_early(gated.jobs, f"r-{index}")
+    assert _execute(gated, request_id="first").json() == {"detail": "REQUEST_CANCELLED"}
+
+
+def test_a_cancellation_is_remembered_after_a_restart(tmp_path):
+    first = GatedNode(tmp_path)
+    _cancel_early(first.jobs, "r-early")
+    first.close()
+    second = GatedNode(tmp_path)
+    try:
+        assert _execute(second, request_id="r-early").json() == {"detail": "REQUEST_CANCELLED"}
+        assert _load(second.jobs) == (0, 0) and not second.backend.started.acquire(blocking=False)
+        assert _execute(second).status_code == 202
+    finally:
+        second.close()
+
+
+def test_a_cancellation_that_can_not_be_written_down_is_not_confirmed(gated, monkeypatch):
+    def full(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pados.compute_node.journal.atomic_write_json", full)
+    _cancel_early(gated.jobs, "r-1", "NODE_JOURNAL_UNAVAILABLE")
+    assert _execute(gated, request_id="r-1").status_code == 409  # this run of the node knows it all the same
+
+
+# An answer that can not be kept, and one that is made again -----------------------------------------------------------
+def test_an_answer_that_can_not_be_stored_ends_the_job(gated, monkeypatch):
+    def full(*_, **__):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gated.jobs.store, "put", full)
+    job = _execute(gated).json()
+    gated.backend.gate.set()
+    gated.wait_released()
+    ended = gated.jobs.get(job["job_id"])
+    assert (ended["state"], ended["error_code"]) == ("FAILED", "ANSWER_NOT_STORED") and _load(gated.jobs) == (0, 0)
+    assert gated.jobs._jobs[job["job_id"]].request.inputs == []
+    [entry] = gated.jobs._journal.load(now="later")
+    assert entry.record["state"] == "FAILED"
+
+
+def test_an_answer_that_is_no_valid_text_ends_the_job(gated, monkeypatch):
+    monkeypatch.setattr(gated.backend, "run", lambda *_, **__: BackendOutput("\ud800", {}))
+    job = _execute(gated).json()
+    gated.wait_released()
+    assert gated.jobs.get(job["job_id"])["error_code"] == "ANSWER_NOT_STORED"
+
+
+def test_an_old_answer_that_is_made_again_during_the_sweep_stays(tmp_path, monkeypatch):
+    store = ArtifactStore(tmp_path / "artifacts")
+    old = [store.put(name, media_type="text/plain", path="o") for name in (b"one", b"two")]
+    for ref in old:
+        path = store.root / ref.sha256
+        path.chmod(0o600)
+        os.utime(path, (1, 1))
+    unlink, again = ArtifactStore._unlink, []
+
+    def deleting(path):
+        """While the first old answer goes, another job makes the other one again."""
+        if not again:
+            again.append(next(name for name, ref in zip((b"one", b"two"), old, strict=True) if ref.sha256 != path.name))
+            maker = threading.Thread(target=store.put, args=(again[0],), kwargs={"media_type": "text/plain", "path": "n"})
+            maker.start()
+            maker.join(0.3)  # it may have to wait for this deletion
+            again.append(maker)
+        unlink(path)
+
+    monkeypatch.setattr(ArtifactStore, "_unlink", staticmethod(deleting))
+    store.delete_older_than(60)
+    again[1].join(WAIT)
+    assert store.get(hashlib.sha256(again[0]).hexdigest()) == again[0]
+    assert len(list(store.root.iterdir())) == 1

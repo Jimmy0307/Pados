@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import os
 import secrets
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -49,26 +50,27 @@ def private_directory(path: Path) -> Path:
 class ArtifactStore:
     def __init__(self, root: Path) -> None:
         self.root = private_directory(root.resolve())
+        self._changing = threading.Lock()  # an old answer that is stored again must not go in the same moment
 
     def put(self, payload: bytes, *, media_type: str, path: str) -> ArtifactRef:
         digest = hashlib.sha256(payload).hexdigest()
+        with self._changing:
+            self._keep(payload, digest)
+        return ArtifactRef(artifact_id=f"sha256:{digest}", sha256=digest, size_bytes=len(payload),
+                           media_type=media_type, path=path)
+
+    def _keep(self, payload: bytes, digest: str) -> None:
         target = self.root / digest
         if target.is_file():  # the same bytes again: the file stays and its age starts anew
             target.chmod(0o600)
             os.utime(target)
             target.chmod(0o400)
-            return self._ref(payload, digest, media_type, path)
+            return
         tmp = self.root / f".{digest}.{secrets.token_hex(6)}.tmp"
         with os.fdopen(fs_security.create_private_file(tmp), "wb") as stream:
             stream.write(payload)
         os.chmod(tmp, 0o400)
         os.replace(tmp, target)
-        return self._ref(payload, digest, media_type, path)
-
-    @staticmethod
-    def _ref(payload: bytes, digest: str, media_type: str, path: str) -> ArtifactRef:
-        return ArtifactRef(artifact_id=f"sha256:{digest}", sha256=digest, size_bytes=len(payload),
-                           media_type=media_type, path=path)
 
     def get(self, artifact_id: str) -> bytes:
         digest = artifact_id.removeprefix("sha256:")
@@ -88,10 +90,14 @@ class ArtifactStore:
     def delete_older_than(self, seconds: float) -> int:
         """Also what an earlier run of the node left behind."""
         limit = time.time() - seconds
-        old = [path for path in self.root.iterdir() if path.is_file() and path.stat().st_mtime < limit]
-        for path in old:
-            self._unlink(path)
-        return len(old)
+        return sum(self._delete_if_old(path, limit) for path in list(self.root.iterdir()))
+
+    def _delete_if_old(self, path: Path, limit: float) -> bool:
+        with self._changing:
+            old = path.is_file() and path.stat().st_mtime < limit
+            if old:
+                self._unlink(path)
+        return old
 
     @staticmethod
     def _unlink(path: Path) -> None:

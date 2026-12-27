@@ -31,8 +31,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from pados.compute_node.artifacts import ArtifactStore
 from pados.compute_node.backends import STOPPABLE_CALL, BackendError, BackendOutput, InferenceBackend
 from pados.compute_node.identity import record_mac
-from pados.compute_node.journal import JobJournal, JournalEntry, request_sha256
-from pados.compute_node.line_stream import CancelToken
+from pados.compute_node.journal import CANCELLED_SECONDS, MAX_CANCELLED, JobJournal, JournalEntry, request_sha256
+from pados.compute_node.line_stream import CANCELLED, CancelToken
 from pados.compute_node.manifest import (
     NODE_RUNTIME_VERSION,
     ModelAvailability,
@@ -138,10 +138,10 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._by_request: dict[str, str] = {}
         self._answer_gone: set[str] = set()
-        # Requests that were cancelled before they were admitted: the order to stop can overtake the request. In the order
-        # they came, bounded. A restart ends every request that was still on its way, so this need not outlive one.
-        self._cancelled_early: dict[str, None] = {}
         self._journal = journal
+        # Requests that were cancelled before they were admitted, and when: the order to stop can overtake the request, and
+        # the same request can be sent once more, also after a restart of this node.
+        self._cancelled_early: dict[str, float] = {} if journal is None else journal.cancelled()
         # Jobs of an earlier run of this node, by request id: their final records, without the request text.
         self._earlier: dict[str, JournalEntry] = {} if journal is None else {
             entry.request_id: entry for entry in journal.load(now=_now())}
@@ -344,7 +344,13 @@ class JobManager:
             timer.cancel()
         if outputs is None:
             return  # cancelled or timed out between two inputs
-        elapsed = round((time.monotonic() - started) * 1000, 3)
+        try:
+            self._store(job, outputs, round((time.monotonic() - started) * 1000, 3))
+        except Exception as exc:  # noqa: BLE001 - a full disk, or a text that is no text: the job must end all the same
+            get_logger("pados.compute_node").error("node.answer_not_stored", job_id=job_id, error=type(exc).__name__)
+            self._finish(job_id, JobState.FAILED, error="ANSWER_NOT_STORED")
+
+    def _store(self, job: Job, outputs: list[BackendOutput], elapsed: float) -> None:
         if len(outputs) == 1:
             payload = outputs[0].content.encode("utf-8")
             media = "text/markdown" if job.request.output_path.endswith(".md") else (
@@ -379,7 +385,7 @@ class JobManager:
                 outputs.append(backend.run(
                     job.request.capability, job.model.backend_model, item,
                     max_output_tokens=job.request.output_budget or self.limits.max_output_tokens,
-                    timeout_seconds=timeout, **bound, **_gateway_call(backend, job.request, index)))
+                    timeout_seconds=timeout, **bound, **_gateway_call(backend, job.request, index), **_gateway_stop(backend, job.stop)))
         finally:
             STOPPABLE_CALL.reset(told)
         return outputs
@@ -425,11 +431,23 @@ class JobManager:
             earlier = self._earlier.get(request_id)
             if job_id is None and earlier is None:
                 # The answer stays the one that home computers of every version take for "it is over"; this makes it true.
-                self._cancelled_early[request_id] = None
-                if len(self._cancelled_early) > MAX_JOBS_IN_MEMORY:
-                    self._cancelled_early.pop(next(iter(self._cancelled_early)))
+                self._remember_cancelled_unlocked(request_id)
                 raise NodeRejection("JOB_NOT_FOUND", 404)
         return self.cancel(job_id if job_id is not None else earlier.job_id if earlier is not None else "")
+
+    def _remember_cancelled_unlocked(self, request_id: str) -> None:
+        """None is forgotten while its request can still come. What can not be remembered is not confirmed: the home computer
+        then says that it does not know, and asks again."""
+        now = time.time()
+        kept = {name: at for name, at in self._cancelled_early.items() if now - at < CANCELLED_SECONDS}
+        if request_id not in kept and len(kept) >= MAX_CANCELLED:
+            raise NodeRejection("TOO_MANY_CANCELLED", 429)
+        self._cancelled_early = {**kept, request_id: now}
+        try:
+            if self._journal is not None:
+                self._journal.write_cancelled(self._cancelled_early)
+        except OSError:
+            raise NodeRejection("NODE_JOURNAL_UNAVAILABLE", 503) from None
 
     def get(self, job_id: str) -> dict[str, Any]:
         with self._lock:
@@ -481,3 +499,16 @@ def _gateway_call(backend: Any, request: ExecuteRequest, index: int) -> dict[str
     if not getattr(backend, "enforces_classification", False):
         return {}
     return {"classification": request.classification, "idempotency_key": f"{request.request_id}:{index}"}
+
+
+def _gateway_stop(backend: Any, stop: CancelToken) -> dict[str, Any]:
+    """A gateway has its own connection and may ask several times. So it looks at the end of the job before each attempt, and
+    while it waits for the next one."""
+    if not getattr(backend, "enforces_classification", False):
+        return {}
+
+    def go_on(wait: float = 0.0) -> None:
+        if stop.wait(wait):
+            raise BackendError(stop.reason or CANCELLED)
+
+    return {"before_send": go_on, "pause": go_on}
