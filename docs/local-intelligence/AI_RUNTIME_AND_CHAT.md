@@ -28,10 +28,14 @@ Authorizing has no web route: a person confirms it at the terminal.
 
 `pados ai setup` (`src/pados/cli/ai_setup`) leads a person through all four with numbered choices. It calls the functions of the commands
 below, so the checks, records and audit entries are the same, and it needs a real terminal: without one it refuses, it has no option that
-answers for the person, and only the typed word `yes` agrees. It also writes `PADOS_CHAT_PROVIDER` and `PADOS_CHAT_MODEL` into the
+answers for the person, and only the typed word `yes` agrees (in Chinese also 「同意」). It also writes `PADOS_CHAT_PROVIDER` and `PADOS_CHAT_MODEL` into the
 configuration of an installation. AI Chat finds every authorized model without them; kinds of work such as `SUMMARIZE` do not and answer
-`LOCAL_MODEL_NOT_READY`. For a cloud model it makes the connection switched off, records the permission, and switches it on last, so an
-interruption leaves it off. The level is `PUBLIC` unless the person chooses `INTERNAL`; a project above that level stays out of reach.
+`LOCAL_MODEL_NOT_READY`. For a cloud model it makes the connection switched off and without a project, then writes the permission and the
+connection together: a conflict or an interruption takes the permission back. Switching a connection on or widening its projects can make
+earlier permissions count again. The setup computes them before it asks, names each one, and computes them again right before it writes;
+when they differ from what was shown, it writes nothing. The level is `PUBLIC` unless the person chooses `INTERNAL`; a project above that
+level is not part of the permission. The key goes to the address of the service when the models are listed. For an address or a key name
+that a person typed, the setup asks before that.
 
 ```powershell
 pados model measure ollama-local qwen3:8b --license Apache-2.0   # minutes; uses the GPU alone

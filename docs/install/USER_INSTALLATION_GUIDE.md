@@ -102,7 +102,7 @@ pados ai setup               # Traditional Chinese; English with: pados ai setup
 ```
 
 You choose a model and your projects by number. PADOS measures the model (minutes; it needs the graphics card alone), registers it,
-shows what you are about to allow and allows it only when you type `yes`; Enter alone means No. It also sets the model for summaries
+shows what you are about to allow and allows it only when you type `yes` (in Chinese also 「同意」); Enter alone means No. It also sets the model for summaries
 and other work and offers the restart. A cloud model is a separate, optional choice that says what leaves the computer. You can leave at
 every step and run it again: finished steps are recognised.
 
