@@ -127,18 +127,49 @@ def test_an_exchange_before_the_written_file_gets_its_name_replaces_nothing_outs
     assert (root / "nested" / "deeper" / "b.txt").read_bytes() == b"written"
 
 
-def test_the_root_can_not_be_exchanged_while_it_is_listed(layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("folder", [".", "nested", "nested/deeper"])
+def test_a_folder_can_not_be_exchanged_while_it_is_listed(layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, folder: str) -> None:
     root, outside = layout
-    exchange, scan = Exchange(root, outside), os.scandir
+    exchange, scan = Exchange(root / folder, outside), os.scandir
 
     def scanned(path: Any) -> Any:
-        if str(path) == str(root):
+        if str(path) == str(root / folder):
             exchange()
         return scan(path)
 
     monkeypatch.setattr(safe_fs.os, "scandir", scanned)
     assert workspace_fs(root).list_regular_files() == {"nested/deeper/b.txt"}
     assert exchange.refused == _SHARING_VIOLATION
+
+
+def test_a_folder_exchanged_before_its_turn_is_not_listed(layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    root, outside = layout
+    exchange, hold = Exchange(root / "nested", outside), safe_fs._hold
+
+    def held(path: str) -> int | None:
+        if path == str(root / "nested"):
+            exchange()
+        return hold(path)
+
+    monkeypatch.setattr(safe_fs, "_hold", held)
+    with pytest.raises(SafeFSError, match="SAFE_FS_LINK_REJECTED"):
+        workspace_fs(root).list_regular_files()
+    assert exchange.refused == 0
+
+
+@pytest.mark.parametrize("ask", ["read_file", "is_regular_file"])
+def test_a_missing_folder_leaves_no_handle_open(layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, ask: str) -> None:
+    opened, closed, hold = [], [], safe_fs._hold
+
+    def held(path: str) -> int | None:
+        handle = hold(path)
+        opened.extend([handle] if handle is not None else [])
+        return handle
+
+    monkeypatch.setattr(safe_fs, "_hold", held)
+    _before(monkeypatch, "CloseHandle", closed.append)
+    assert not getattr(workspace_fs(layout[0]), ask)("nested/missing/x.txt")
+    assert len(opened) == 2 and sorted(closed) == sorted(opened)
 
 
 @pytest.fixture

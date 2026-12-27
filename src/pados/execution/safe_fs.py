@@ -7,8 +7,9 @@ One interface with two backends:
   original PADOS implementation). A file with a second name is refused, as on
   Windows: that name can lie outside the root.
 * Windows: Win32 handle traversal. Every ancestor directory is held open
-  without ``FILE_SHARE_DELETE`` so it cannot be renamed or replaced mid-
-  operation; reparse points (symlinks, junctions, mount points) are rejected
+  without ``FILE_SHARE_DELETE`` so it cannot be renamed or deleted mid-
+  operation (an empty one can still be turned into a junction where it is:
+  the checks below refuse what is opened through it); reparse points (symlinks, junctions, mount points) are rejected
   from handle attributes; only disk files are accepted; and each opened
   object's final path must equal the expected in-root spelling exactly
   (exact spelling, drive letter normalized), which defeats case variants, 8.3 short names, junction aliases,
@@ -333,6 +334,8 @@ if sys.platform == "win32":
                     handle = _hold(current)
                     if handle is None:
                         if not create:
+                            for held in reversed(handles):
+                                _kernel32.CloseHandle(held)
                             return None
                         if not _kernel32.CreateDirectoryW(current, None):
                             raise SafeFSError(f"SAFE_FS_MKDIR_FAILED:{ctypes.get_last_error()}")
@@ -429,34 +432,44 @@ if sys.platform == "win32":
         def list_regular_files(self) -> set[str]:
             result: set[str] = set()
             root = os.path.abspath(str(self.root))
-            root_handle = _hold(root)
+            root_handle = _hold(root)  # for the whole walk; each directory below it is held while it is listed
             if root_handle is None:
                 raise SafeFSError("SAFE_FS_ROOT_MISSING")
-            handles = [root_handle]  # held without delete sharing for the whole walk
             try:
                 self._expect(root_handle, root, directory=True)
                 pending = [(root, "")]
                 while pending:
-                    directory, prefix = pending.pop()
-                    with os.scandir(directory) as entries:
-                        for entry in entries:
-                            error = windows_component_error(entry.name)
-                            if error:
-                                raise SafeFSError(error)
-                            info = entry.stat(follow_symlinks=False)
-                            if info.st_file_attributes & _ATTR_REPARSE_POINT:
-                                raise SafeFSError("SAFE_FS_LINK_REJECTED")
-                            relative = f"{prefix}{entry.name}"
-                            if stat.S_ISDIR(info.st_mode):
-                                pending.append((entry.path, relative + "/"))
-                            elif stat.S_ISREG(info.st_mode):
-                                result.add(relative)
-                            else:
-                                raise SafeFSError("SAFE_FS_NOT_REGULAR_FILE")
+                    pending.extend(self._list_directory(*pending.pop(), result))
             finally:
-                for held in reversed(handles):
-                    _kernel32.CloseHandle(held)
+                _kernel32.CloseHandle(root_handle)
             return result
+
+        def _list_directory(self, directory: str, prefix: str, result: set[str]) -> list[tuple[str, str]]:
+            """Add the files of this one directory to ``result``; return the directories in it."""
+            found: list[tuple[str, str]] = []
+            handle = _hold(directory)
+            if handle is None:
+                raise SafeFSError("SAFE_FS_PARENT_UNSAFE")
+            try:
+                self._expect(handle, directory, directory=True)
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        error = windows_component_error(entry.name)
+                        if error:
+                            raise SafeFSError(error)
+                        info = entry.stat(follow_symlinks=False)
+                        if info.st_file_attributes & _ATTR_REPARSE_POINT:
+                            raise SafeFSError("SAFE_FS_LINK_REJECTED")
+                        relative = f"{prefix}{entry.name}"
+                        if stat.S_ISDIR(info.st_mode):
+                            found.append((entry.path, relative + "/"))
+                        elif stat.S_ISREG(info.st_mode):
+                            result.add(relative)
+                        else:
+                            raise SafeFSError("SAFE_FS_NOT_REGULAR_FILE")
+            finally:
+                _kernel32.CloseHandle(handle)
+            return found
 
 
 def workspace_fs(root: Path) -> SafeWorkspaceFS:
