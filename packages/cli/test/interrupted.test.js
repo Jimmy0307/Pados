@@ -126,6 +126,23 @@ test('a rollback of an earlier version whose backup was moved away says what to 
   assert.equal(await recovery.recover(ctx), 'ROLLBACK_COMPLETED');
 });
 
+// Versions before wrote `pending` without a look at the names; then not even `restore --switch-back` got past it.
+test('a rollback that never fitted the databases in use is given up, a killed update is not', async () => {
+  const { home, ctx, current } = installation();
+  const before = current();
+  const runtime = { version: '0.0.1', directory: '0.0.1' };
+  answers['update-data recover'] = { ok: false, code: 'BACKUP_OF_OTHER_DATABASES' };
+  recovery.begin(home, before, { kind: 'rollback', backup: 'B', runtime, next: { version: '0.0.0', directory: '0.0.0' } });
+  answers.restore = { ok: true, status: 'SWITCHED_BACK', next: '' };
+  const { restore } = require('../lib/commands/backup');
+  assert.equal(await restore({ ...ctx, flags: { switchBack: true } }), 0);
+  assert.equal(calls.at(-1), 'restore --switch-back');
+  assert.deepEqual(current(), before);
+  recovery.begin(home, before, { kind: 'update', backup: 'B', runtime });
+  await assert.rejects(recovery.recover(ctx), code('UPDATE_NOT_UNDONE'));
+  assert.ok(current().pending);
+});
+
 test('no other command uses the databases before that', async () => {
   const { home, ctx, current } = installation();
   recovery.begin(home, current(), { kind: 'update', backup: 'B', runtime: { version: '0.0.1', directory: '0.0.1' } });

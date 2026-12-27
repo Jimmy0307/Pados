@@ -22,6 +22,7 @@ runtimeModule.runPython = (runtime, home, args) => {
   const name = args.slice(0, 2).join(' ');
   calls.push(name);
   const list = answers[name] || answers[args[0]];
+  if (list[0] instanceof Error) throw list[0];
   return { json: list.length > 1 ? list.shift() : list[0] };
 };
 const said = [];
@@ -41,7 +42,7 @@ const PENDING = { ok: true, status: 'UPGRADE_AVAILABLE', lanes: [{ lane: 'operat
 beforeEach(() => {
   calls = [];
   answers = { 'migrate --check': [CURRENT], migrate: [CURRENT], 'update-data save': [{ ok: true, path: 'BACKUP' }],
-    'backup --verify': [{ ok: true, status: 'VERIFIED' }], 'update-data undo': [{ ok: true, kept_aside: { operational: 'pados_app_later' } }] };
+    'backup --verify': [{ ok: true, status: 'VERIFIED' }], 'update-data check': [{ ok: true, status: 'SAME_DATABASES' }], 'update-data undo': [{ ok: true, kept_aside: { operational: 'pados_app_later' } }] };
 });
 
 // An installation of `installed`, and a package of this CLI's version with other files.
@@ -127,7 +128,7 @@ test('rollback with the backup needs a clear yes, then takes the databases back 
   await assert.rejects(run({ rollback: true, withBackup: true }), code('CONSENT_REQUIRED'));
   assert.deepEqual(calls, []);
   assert.equal(await run({ rollback: true, withBackup: true, yes: true }), 0);
-  assert.deepEqual(calls.slice(0, 2), ['backup --verify', 'update-data undo']);
+  assert.deepEqual(calls.slice(0, 3), ['backup --verify', 'update-data check', 'update-data undo']);
   assert.equal(current().version, '0.0.1');
   assert.equal(current().refused.length, 1); // the launcher does not put the refused version back
 });
@@ -142,6 +143,32 @@ test('a rollback whose backup is gone or damaged is refused before anything is w
   await assert.rejects(run({ rollback: true, withBackup: true, yes: true }),
     (error) => code('ROLLBACK_BACKUP_NOT_USABLE')(error) && error.message.includes('BACKUP'));
   assert.deepEqual([calls, current()], [['backup --verify'], before]);
+});
+
+test('a rollback while a restored copy is in use is refused before anything is written down', async () => {
+  const { run, current } = installation('0.0.1');
+  answers['migrate --check'] = [PENDING];
+  await run({ migrate: true });
+  const before = current();
+  answers['update-data check'] = [{ ok: false, code: 'BACKUP_OF_OTHER_DATABASES' }];
+  calls = [];
+  await assert.rejects(run({ rollback: true, withBackup: true, yes: true }), (error) => code('ROLLBACK_OTHER_DATABASES')(error)
+    && /Nothing was changed[^]*沒有變更/.test(error.message) && error.action.includes('pados restore --switch-back'));
+  assert.deepEqual([calls, current()], [['backup --verify', 'update-data check'], before]);
+});
+
+test('a check of the databases that gives no answer refuses the rollback, but a version that does not know the check goes on', async () => {
+  const { run, current } = installation('0.0.1');
+  answers['migrate --check'] = [PENDING];
+  await run({ migrate: true });
+  const before = current();
+  answers['migrate --check'] = [CURRENT];
+  answers['update-data check'] = [new PadosError('RUNTIME_COMMAND_FAILED', { details: { exit: 1, stderr: '' } })];
+  await assert.rejects(run({ rollback: true, withBackup: true, yes: true }), code('ROLLBACK_BACKUP_NOT_USABLE'));
+  assert.deepEqual(current(), before);
+  answers['update-data check'] = [new PadosError('RUNTIME_COMMAND_FAILED', { details: { exit: 2, stderr: "invalid choice: 'check'" } })];
+  assert.equal(await run({ rollback: true, withBackup: true, yes: true }), 0);
+  assert.equal(current().version, '0.0.1');
 });
 
 // What `run` printed.

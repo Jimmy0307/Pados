@@ -109,7 +109,7 @@ async function start(ctx) {
   const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: services.personUrl(ctx.home, state),
     api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs, recovered };
   return report(ctx, result, [
-    ...(recovered ? ['An update had been interrupted. PADOS put your data back as it was before that update.'] : []),
+    ...(recovered && recovered !== 'ROLLBACK_GIVEN_UP' ? ['An update had been interrupted. PADOS put your data back as it was before that update.'] : []),
     `PADOS is running (pid ${state.pid}, runtime ${state.runtime_version}).`, `UI:  ${result.ui}`, `API: ${result.api_docs}`,
     'Stop with: pados down']);
 }

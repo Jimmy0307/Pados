@@ -200,6 +200,8 @@ def cmd_update_data(args: argparse.Namespace) -> int:
             data_work.settle(settings, [lane.database for lane in database.managed_lanes(settings)])
             if args.action == "save":
                 result = update_safety.save(settings, home, args.version)
+            elif args.action == "check":
+                result = update_safety.check(settings, Path(args.backup))
             elif args.action == "undo":
                 result = update_safety.undo(settings, home, Path(args.backup))
             else:
@@ -333,7 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
     server.add_argument("--when-told", action="store_true", help="stop: say READY, wait for the word go, and let nothing begin until then")
     command("control-token", cmd_control_token)
     data = command("update-data", cmd_update_data)
-    data.add_argument("action", choices=("save", "undo", "recover"))
+    data.add_argument("action", choices=("save", "check", "undo", "recover"))
     data.add_argument("--version", default="unknown", help="save: the version in use until now")
     data.add_argument("--backup", default="", help="undo, recover: the backup that save made")
     space = command("storage", cmd_storage)

@@ -26,6 +26,7 @@ const { humanBytes, write } = require('../output');
 
 const SPEC = { booleans: ['rollback', 'no-migrate', 'migrate', 'without-backup', 'with-backup'], values: [] };
 const DATA_TIMEOUT_MS = 4 * 3600 * 1000;
+const UNKNOWN_ARGUMENT = 2; // how argparse of the runtime ends
 const BACKUP_NOTE = 'PADOS makes a backup first (pg_dump), checks it, and goes back by itself if the update does not work.';
 
 // Forward migration needs explicit consent (review R-3): --yes / --migrate, or an interactive yes. Otherwise nothing
@@ -201,6 +202,22 @@ function assertUsable(ctx, runtime, backup) {
     cause: `The backup that the last update made is not there, or it is damaged (${checked.code}): ${backup}. Nothing was changed; PADOS goes on with ${runtime.version}.` });
 }
 
+// The look that the undo itself begins with, before `pending` is written: a restored copy in use has other databases, and no try could
+// ever put them back. A runtime of an earlier version does not know the question; then recovery.js gives the rollback up.
+function assertSameDatabases(ctx, runtime, backup) {
+  let checked;
+  try {
+    checked = python(ctx, runtime, ['update-data', 'check', '--backup', backup]);
+  } catch (error) {
+    if (error.details && error.details.exit === UNKNOWN_ARGUMENT) return;
+    checked = { ok: false, code: error.code };
+  }
+  if (checked.ok === true) return;
+  if (checked.code === recovery.OTHER_DATABASES) throw new PadosError('ROLLBACK_OTHER_DATABASES', { details: checked });
+  throw new PadosError('ROLLBACK_BACKUP_NOT_USABLE', { details: checked,
+    cause: `PADOS could not compare the backup of the last update with the databases in use (${checked.code}): ${backup}. Nothing was changed; PADOS goes on with ${runtime.version}.` });
+}
+
 async function rollback(ctx, current) {
   if (!current.previous) throw new PadosError('NO_PREVIOUS_RUNTIME');
   const dir = versionDir(ctx.home, current.previous);
@@ -212,9 +229,11 @@ async function rollback(ctx, current) {
     if (!current.backup) throw new PadosError('ROLLBACK_INCOMPATIBLE', { cause: 'The last update made no backup, because it did not change the databases.', action: 'pados update --rollback' });
     await confirmLoss(ctx, current.backup);
     const own = { version: current.version, directory: directoryOf(current) };
-    assertUsable(ctx, runtimeAt(versionDir(ctx.home, own.directory), own.version), current.backup);
+    const active = runtimeAt(versionDir(ctx.home, own.directory), own.version);
+    assertUsable(ctx, active, current.backup);
+    assertSameDatabases(ctx, active, current.backup);
     recovery.begin(ctx.home, current, { kind: 'rollback', backup: current.backup, runtime: own, next: { version, directory: current.previous } });
-    undone = takeBack(ctx, runtimeAt(versionDir(ctx.home, own.directory), own.version), current.backup, 'ROLLBACK');
+    undone = takeBack(ctx, active, current.backup, 'ROLLBACK');
   }
   const check = compatibility(ctx, runtime);
   if (check.status !== 'CURRENT') {

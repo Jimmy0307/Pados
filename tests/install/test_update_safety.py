@@ -419,7 +419,13 @@ def test_a_restored_copy_is_put_to_use_and_exchanged_back(old: Settings) -> None
     assert activation.prepare(old.model_copy(update={"product_database_name": ""}), databases) == "MIGRATED"
     assert _states(old) == ["UPGRADE_AVAILABLE", "UPGRADE_AVAILABLE", "UNINITIALIZED"]  # the one in use is not migrated
     before = config_edit.read_config(config_file(home))
+    assert update_safety.check(old, saved) == {"status": "SAME_DATABASES"}
     activation.activate(home, dict(result["settings"]))
+    get_settings.cache_clear()
+    copied = old.model_copy(update={"operational_database_name": databases["operational"], "corpus_database_name": databases["corpus"]})
+    for step in (lambda: update_safety.check(copied, saved), lambda: update_safety.undo(copied, home, saved)):
+        with pytest.raises(BackupError, match="BACKUP_OF_OTHER_DATABASES"):
+            step()
     now = config_edit.read_config(config_file(home))
     assert now["PADOS_OPERATIONAL_DATABASE_NAME"] == databases["operational"] and _names(old, databases["operational"]) == [KNOWN]
     assert activation.switch_back(home)["status"] == "SWITCHED_BACK"
