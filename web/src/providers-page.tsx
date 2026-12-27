@@ -88,6 +88,7 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
     {provider.gateway?.contract === "OK" && <p className="control-muted">{provider.gateway.base_url} · {t("providers.policy", {
       classification: provider.gateway.contract_max_classification || "PUBLIC",
       execution: t(provider.gateway.contract_execution_enabled ? "providers.policy.on" : "providers.policy.off") })}</p>}
+    {provider.gateway?.add_again && <p className="work-note" role="status" data-testid="provider-add-again">{t("providers.addAgain")}</p>}
     {provider.circuit && <p className="control-muted" data-testid="circuit-state">{t("providers.circuit")}: {t(`providers.circuit.${provider.circuit.state}`)}
       {provider.circuit.retry_in_seconds !== null && ` · ${t("providers.circuit.retry", { seconds: provider.circuit.retry_in_seconds })}`}</p>}
     {provider.checked_at && <p className="control-muted">{t("providers.lastChecked", { time: formatDate(provider.checked_at) })}</p>}

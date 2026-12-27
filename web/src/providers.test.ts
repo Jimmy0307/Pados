@@ -42,6 +42,18 @@ function render(element: ReturnType<typeof createElement>): string {
 beforeEach(() => { vi.stubGlobal("location", { hostname: "127.0.0.1" }); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+describe("a cloud connection from before the check of its address", () => {
+  it("is asked to be added again, and no other one", () => {
+    const old = provider({ gateway: { ...provider().gateway!, add_again: true } });
+    const card = (item: Provider) => createElement(ProviderCard, { provider: item, auth: session, revision: 0, onChanged: () => {} });
+    expect(render(card(old))).toContain(translate("zh-TW", "providers.addAgain"));
+    expect(render(card(provider()))).not.toContain("provider-add-again");
+    for (const locale of ["zh-TW", "en"] as const) {
+      expect(translate(locale, "providers.addAgain")).toContain(translate(locale, "cloudApi.open"));
+    }
+  });
+});
+
 describe("provider status levels", () => {
   it("keeps reachable and authorized & measured apart", () => {
     expect(translate("zh-TW", reachKey("REACHABLE"))).toBe("已連線 Reachable");

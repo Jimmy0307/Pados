@@ -256,6 +256,7 @@ export const productEn = {
   "providers.form.restricted": "RESTRICTED data is never sent to a gateway.",
   "providers.code.GATEWAY_NETWORK_UNREACHABLE": "The gateway's network cannot be reached. Is the VPN or private network connected?",
   "providers.code.GATEWAY_DNS_FAILED": "The gateway's host name could not be resolved. The VPN DNS may be unavailable.",
+  "providers.addAgain": "This connection was made before PADOS checked that a cloud address is public. It works without that check. Add it again with “Add a cloud API”, allow its model for your projects again, and remove this one. If it is your own server in a private network, keep it as it is.",
   "providers.code.GATEWAY_ADDRESS_NOT_PUBLIC": "Nothing was sent: the name of this cloud service leads to an address inside a private network. Check the address, and whether a proxy or VPN answers for the name. Connect your own server as an enterprise gateway or as a device.",
   "providers.code.GATEWAY_TLS_FAILED": "The secure connection failed (untrusted, expired or wrong certificate).",
   "providers.code.GATEWAY_AUTH_FAILED": "The gateway refused the key. Check the referenced key and its permissions.",
