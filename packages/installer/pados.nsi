@@ -159,6 +159,7 @@ Function .onInit
   ${EndIf}
   ; An installation that exists is upgraded where it is, with the PADOS_HOME that it has.
   ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+  StrCpy $OldPlace $R0
   ${If} $R0 != ""
   ${AndIf} ${FileExists} "$R0\*.*"
     StrCpy $INSTDIR $R0

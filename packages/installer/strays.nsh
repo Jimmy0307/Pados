@@ -139,6 +139,7 @@ FunctionEnd
 Var LinkFile
 Var LinkOwner
 Var LinksKept  ; one line for each
+Var OldPlace  ; where Windows says that the installation is, before this setup writes there
 
 ; Whose entry is $LinkFile? $LinkOwner = "" (it is not there), "ours" (it starts a program of $INSTDIR), "gone" (one of a PADOS that is not
 ; there any more), "other", "busy" (another program holds it) or "unknown" (not readable). IShellLinkW::GetPath, through IPersistFile::Load.
@@ -173,8 +174,13 @@ Function ${UN}WhoseLink
   ${IfNot} ${FileExists} "$3"
     ${If} $5 == "PADOS.exe"
     ${OrIf} $5 == "PADOS Terminal.cmd"
-    ${OrIf} $5 == "uninstall.exe"
       StrCpy $LinkOwner "gone"
+    ${ElseIf} $5 == "uninstall.exe"  ; many products have one, so its place must be the one of PADOS
+      ${GetParent} "$3" $5
+      ${If} $OldPlace != ""
+      ${AndIf} $5 == $OldPlace
+        StrCpy $LinkOwner "gone"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ${GetParent} "$3" $3  ; the folder is still there when the uninstaller has deleted the program itself
