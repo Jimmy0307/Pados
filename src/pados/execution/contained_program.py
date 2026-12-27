@@ -284,13 +284,10 @@ def engine(executable: Path) -> Path:
     return _guarded("engine", sources) / executable.name
 
 
-def data(folder: Path, names: Sequence[str], folders: Sequence[str]) -> Path:
-    """The named files of ``folder`` and everything in its named folders. A file that is missing is left out: the engine
-    says what it lacks."""
+def data(folder: Path, names: Sequence[str]) -> Path:
+    """The named files below ``folder`` and nothing beside them: every container can read the copy, and a person may have put a
+    junction to another place there. A file that is missing is left out: the engine says what it lacks."""
     def sources() -> Sources:
-        found = {name: folder / name for name in names if (folder / name).is_file()}
-        for name in folders:
-            found.update(_files(folder / name, name))
-        return found
+        return {name: folder / name for name in names if (folder / name).is_file()}
 
     return _guarded("data", sources)
