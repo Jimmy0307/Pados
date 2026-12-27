@@ -276,12 +276,12 @@ def make_folder_as_private_as_possible(path: Path) -> None:
 
 def others_may_read(path: Path) -> bool:
     """Whether the folder lacks the protection that ``make_private_folder`` gives. TRUE when nobody can say."""
-    if sys.platform != "win32":
-        return bool(path.stat().st_mode & 0o077)
-    try:
-        return "D:P" not in access_list(path)  # without it, or without any list, the rights of the place count
-    except OSError:
-        return True
+    if sys.platform == "win32":
+        try:
+            return "D:P" not in access_list(path)  # without it, or without any list, the rights of the place count
+        except OSError:
+            return True
+    return bool(path.stat().st_mode & 0o077)
 
 
 def closed_folders(home: Path, *, repair: bool) -> list[Path]:
